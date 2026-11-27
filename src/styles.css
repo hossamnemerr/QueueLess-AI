@@ -1,0 +1,53 @@
+:root {
+  --navy: #173857;
+  --navy-hover: #102840;
+  --teal: #16a085;
+  --positive: #0f7d6c;
+  --positive-hover: #0b6355;
+  --mint-bg: #e6f4f1;
+  --mint-border: #bfe3dc;
+  --page-bg: #f5f8fa;
+  --card-bg: #ffffff;
+  --text-main: #102a43;
+  --text-muted: #52667a;
+  --border-light: #dce4ec;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background-color: var(--page-bg);
+  color: var(--text-main);
+  -webkit-font-smoothing: antialiased;
+}
+
+.container {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 1.5rem;
+}
+
+.eyebrow {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--positive);
+  margin-bottom: 0.5rem;
+}
+
+.badge-open {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+  background: var(--mint-bg);
+  color: var(--positive);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
