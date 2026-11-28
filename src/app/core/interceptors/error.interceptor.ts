@@ -9,11 +9,16 @@ export const apiErrorInterceptor: HttpInterceptorFn = (req, next) =>
       // FastAPI sends `detail` as a string for our own errors (400) but as a list for
       // request-validation errors (422), so only a string can be shown as-is.
       const detail: unknown = err.error?.detail;
+      const isLocalhost =
+        window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+      const offlineMessage = isLocalhost
+        ? 'ML API is offline. Run "uvicorn ai:app --reload" inside the AI folder to get live predictions.'
+        : 'ML API is offline. Live predictions are unavailable right now.';
       const message =
         typeof detail === 'string'
           ? detail
           : err.status === 0
-            ? 'ML API is offline. Run "uvicorn ai:app --reload" inside the AI folder to get live predictions.'
+            ? offlineMessage
             : `Request failed (${err.status}).`;
       return throwError(() => new Error(message));
     })

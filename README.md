@@ -13,7 +13,7 @@ Then open <http://localhost:4200>.
 
 ## ML API (FastAPI)
 
-The Angular app calls `POST http://127.0.0.1:8000/predict`. The trained ElasticNet model and datasets live in the `AI/` folder.
+The Angular app calls `POST http://127.0.0.1:8000/predict` during local development. The trained ElasticNet model and datasets live in the `AI/` folder. For the Firebase deployment, point the app at the public Render URL instead of `127.0.0.1` (see “Deploy the API on Render” below).
 
 ### First-time setup
 
@@ -40,6 +40,26 @@ cd AI
 
 Open <http://127.0.0.1:8000/docs> for the interactive API docs.
 
+### Deploy the API on Render (for Firebase Hosting)
+
+Firebase Hosting serves the Angular files only; it cannot run Python. Deploy the FastAPI service separately:
+
+1. Push this repository to GitHub.
+2. In Render, choose **New + → Blueprint** and select the repository. Render reads `render.yaml` and creates a free web service.
+3. Wait for the deploy to finish, then copy the service URL (for example `https://queueless-ai-api-hossam.onrender.com`).
+4. Put that URL in `src/environments/environment.prod.ts`:
+   ```ts
+   apiBaseUrl: 'https://queueless-ai-api-hossam.onrender.com',
+   ```
+5. Rebuild and redeploy Firebase:
+   ```bash
+   npm run build
+   firebase deploy --only hosting
+   ```
+6. Open the Render URL once before a demo: the free service sleeps after inactivity and the first request can take 30–60 seconds.
+
+The API is already HTTPS-ready and allows the Firebase origin (`allow_origins=["*"]`). The frontend must call the Render URL, not `127.0.0.1`. Local development still uses `src/environments/environment.ts` (`http://127.0.0.1:8000`), because the production build replaces it with `environment.prod.ts`. `AI/requirements.txt` is pinned to the versions used to train the committed model.
+
 ### Train the model
 
 ```powershell
@@ -49,7 +69,7 @@ cd AI
 
 This compares ElasticNet, Decision Tree and Random Forest with `GridSearchCV` (5-fold) on the fixed train/test split files, prints CV MAE, test MAE, RMSE and R² for each, and saves the final ElasticNet pipeline to `queueless_wait_time_model.pkl`. The script trains and exits; it does not start the server.
 
-The API loads the saved model once at startup (and trains it first if the `.pkl` does not exist, which is why the file is git-ignored: it is rebuilt on each machine). Restart the API after retraining if it is already running.
+The API loads the saved model once at startup (and trains it first if the `.pkl` does not exist). The model file is committed so the Render deployment starts without retraining. Restart the API after retraining if it is already running, and commit the updated `.pkl` before redeploying.
 
 ### Model
 
@@ -164,6 +184,7 @@ Output goes to `dist/queueless-ui/browser`.
 - Joining takes the next ticket number and adds one to the lab's waiting count; leaving frees the spot (ticket numbers are never reused). A patient can hold only one active ticket at a time.
 - Lab cards and the "Shortest wait" sort use the model's estimate once the API responds; the local formula is only an offline fallback.
 - The app pings `GET /` on load to show the live ML status.
+- On Firebase Hosting, `127.0.0.1` points to the visitor's machine; the production build uses `environment.prod.ts` to call the Render API.
 - The tracker advances the queue locally every 15 seconds to simulate patients being served and recalculates the expected turn time; at 0 patients ahead it shows "It's your turn".
 - The queue line shows generic "Waiting" slots instead of invented ticket numbers.
 - This is a demonstration concept, not a medical service.

@@ -46,6 +46,7 @@ Thumbs.db
 AI/.venv/
 AI/__pycache__/
 AI/*.pkl
+!AI/queueless_wait_time_model.pkl
 *.pyc
 
 # Firebase cache

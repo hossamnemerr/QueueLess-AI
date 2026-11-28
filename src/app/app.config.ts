@@ -8,6 +8,7 @@ import { provideRouter, withInMemoryScrolling } from '@angular/router';
 import { routes } from './app.routes';
 import { apiErrorInterceptor } from './core/interceptors/error.interceptor';
 import { API_BASE_URL } from './core/tokens/api.token';
+import { environment } from '../environments/environment';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -18,6 +19,6 @@ export const appConfig: ApplicationConfig = {
       withInMemoryScrolling({ anchorScrolling: 'enabled', scrollPositionRestoration: 'enabled' })
     ),
     provideHttpClient(withInterceptors([apiErrorInterceptor])),
-    { provide: API_BASE_URL, useValue: 'http://127.0.0.1:8000' },
+    { provide: API_BASE_URL, useValue: environment.apiBaseUrl },
   ],
 };
