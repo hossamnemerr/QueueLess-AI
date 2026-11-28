@@ -2,6 +2,8 @@ export type VisitType = 'New Consultation' | 'Follow-up' | 'Urgent';
 
 export interface Laboratory {
   id: string;
+  /** Identifier used by the trained ML model (AI/ai.py). */
+  labCode: 'LAB_01' | 'LAB_02' | 'LAB_03' | 'LAB_04';
   prefix: string;
   name: string;
   area: string;

@@ -174,6 +174,15 @@ def home():
     return {"status": "QueueLess AI API is running", "labs": LAB_NAMES}
 
 
+@app.get("/health")
+def health():
+    return {
+        "status": "ok",
+        "model_loaded": _model is not None,
+        "model_file": os.path.basename(MODEL_FILE),
+    }
+
+
 @app.post("/predict")
 def predict_endpoint(req: QueueRequest):
     try:

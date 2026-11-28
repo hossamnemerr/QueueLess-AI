@@ -12,6 +12,7 @@ import { API_BASE_URL } from '../tokens/api.token';
 const INITIAL_LABS: Laboratory[] = [
   {
     id: 'clearview',
+    labCode: 'LAB_01',
     prefix: 'C',
     name: 'Clearview Clinical Lab',
     area: 'Eastside',
@@ -28,6 +29,7 @@ const INITIAL_LABS: Laboratory[] = [
   },
   {
     id: 'harbor',
+    labCode: 'LAB_02',
     prefix: 'H',
     name: 'Harbor Medical Lab',
     area: 'Riverside',
@@ -44,6 +46,7 @@ const INITIAL_LABS: Laboratory[] = [
   },
   {
     id: 'northstar',
+    labCode: 'LAB_03',
     prefix: 'N',
     name: 'Northstar Diagnostics',
     area: 'Central District',
@@ -60,6 +63,7 @@ const INITIAL_LABS: Laboratory[] = [
   },
   {
     id: 'evergreen',
+    labCode: 'LAB_04',
     prefix: 'E',
     name: 'Evergreen Pathology',
     area: 'West End',
@@ -85,12 +89,14 @@ export class QueueStateService {
   private readonly _loading = signal<boolean>(false);
   private readonly _apiError = signal<string | null>(null);
   private readonly _mlConnected = signal<boolean>(false);
+  private readonly _estimates = signal<Record<string, number>>({});
 
   readonly labs = this._labs.asReadonly();
   readonly activeTicket = this._activeTicket.asReadonly();
   readonly loading = this._loading.asReadonly();
   readonly apiError = this._apiError.asReadonly();
   readonly mlConnected = this._mlConnected.asReadonly();
+  readonly estimates = this._estimates.asReadonly();
 
   readonly hasTicket = computed(() => this._activeTicket() !== null);
 
@@ -98,19 +104,33 @@ export class QueueStateService {
     return this._labs().find((l) => l.id === id);
   }
 
+  // Payload expected by the trained model in AI/ai.py.
+  // queue_length includes the arriving patient; the model also uses the lab and arrival hour.
+  private buildPredictionPayload(lab: Laboratory, visitType: VisitType) {
+    return {
+      lab_id: lab.labCode,
+      queue_length: lab.waitingCount + 1,
+      arrival_hour: new Date().getHours(),
+      // Extra context kept in the API contract (the current model does not use these fields).
+      patients_ahead: lab.waitingCount,
+      active_doctors: lab.activeDoctors,
+      avg_service_time_min: lab.avgServiceTimeMin,
+      visit_type: visitType,
+    };
+  }
+
   // Live preview call to FastAPI ML model when viewing a lab
   fetchLabEstimate(lab: Laboratory, visitType: VisitType = 'New Consultation') {
     return this.http
-      .post<PredictionResponse>(`${this.apiUrl}/predict`, {
-        patients_ahead: lab.waitingCount,
-        active_doctors: lab.activeDoctors,
-        avg_service_time_min: lab.avgServiceTimeMin,
-        visit_type: visitType,
-      })
+      .post<PredictionResponse>(
+        `${this.apiUrl}/predict`,
+        this.buildPredictionPayload(lab, visitType)
+      )
       .pipe(
-        tap(() => {
+        tap((res) => {
           this._mlConnected.set(true);
           this._apiError.set(null);
+          this._estimates.update((map) => ({ ...map, [lab.id]: res.predicted_wait_minutes }));
         }),
         catchError((err: Error) => {
           this._mlConnected.set(false);
@@ -120,18 +140,45 @@ export class QueueStateService {
       );
   }
 
+  // Silent health check so the status strip is accurate on every page load.
+  checkMlStatus(): void {
+    this.http.get<{ status: string }>(`${this.apiUrl}/`).subscribe({
+      next: () => this._mlConnected.set(true),
+      error: () => this._mlConnected.set(false),
+    });
+  }
+
+  // Silent background estimates for the laboratory cards (cards fall back locally if offline).
+  loadLabEstimates(): void {
+    for (const lab of this._labs()) {
+      if (this._estimates()[lab.id] !== undefined) continue;
+      this.http
+        .post<PredictionResponse>(
+          `${this.apiUrl}/predict`,
+          this.buildPredictionPayload(lab, 'New Consultation')
+        )
+        .subscribe({
+          next: (res) => {
+            this._estimates.update((map) => ({ ...map, [lab.id]: res.predicted_wait_minutes }));
+            this._mlConnected.set(true);
+          },
+          error: () => {
+            // Keep the local estimate on the card; the details page reports the offline state.
+          },
+        });
+    }
+  }
+
   // Join virtual queue and store live ML prediction
   joinLaboratoryQueue(lab: Laboratory, patientName: string, visitType: VisitType) {
     this._loading.set(true);
     this._apiError.set(null);
 
     return this.http
-      .post<PredictionResponse>(`${this.apiUrl}/predict`, {
-        patients_ahead: lab.waitingCount,
-        active_doctors: lab.activeDoctors,
-        avg_service_time_min: lab.avgServiceTimeMin,
-        visit_type: visitType,
-      })
+      .post<PredictionResponse>(
+        `${this.apiUrl}/predict`,
+        this.buildPredictionPayload(lab, visitType)
+      )
       .pipe(
         tap((res) => {
           const now = new Date();
@@ -156,6 +203,13 @@ export class QueueStateService {
               item.id === lab.id ? { ...item, waitingCount: item.waitingCount + 1 } : item
             )
           );
+
+          // The cached estimate for this lab is now stale.
+          this._estimates.update((map) => {
+            const next = { ...map };
+            delete next[lab.id];
+            return next;
+          });
         }),
         catchError((err: Error) => {
           this._loading.set(false);

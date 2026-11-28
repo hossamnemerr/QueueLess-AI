@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Laboratory } from '../../core/models/queue.model';
+import { QueueStateService } from '../../core/services/queue.service';
 import { WaitRangePipe } from '../pipes/wait-range.pipe';
 import { ButtonComponent } from './button.component';
 
@@ -27,7 +28,7 @@ import { ButtonComponent } from './button.component';
           <span class="sub-stat">Excludes patient being served</span>
         </div>
         <div>
-          <strong class="big-stat">{{ estimatedMinutes() | waitRange }}</strong>
+          <strong class="big-stat">{{ estimate() | waitRange }}</strong>
           <span class="sub-stat">AI estimated waiting time</span>
         </div>
       </div>
@@ -82,7 +83,14 @@ import { ButtonComponent } from './button.component';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LabCardComponent {
+  private readonly queueService = inject(QueueStateService);
+
   readonly lab = input.required<Laboratory>();
+
+  // Use the trained model's estimate when it is available, otherwise a local fallback.
+  readonly estimate = computed(
+    () => this.queueService.estimates()[this.lab().id] ?? this.estimatedMinutes()
+  );
 
   estimatedMinutes(): number {
     return (this.lab().waitingCount * this.lab().avgServiceTimeMin) / this.lab().activeDoctors + 2.5;

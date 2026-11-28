@@ -119,8 +119,11 @@ export class LaboratoriesComponent {
   readonly selectedArea = signal('ALL');
   readonly sortBy = signal('wait');
 
-  readonly filteredLabs = computed(() => {
-    const q = this.searchQuery().trim().toLowerCase();
+  constructor() {
+    this.queueService.loadLabEstimates();
+  }
+
+  readonly filteredLabs = computed(() => {    const q = this.searchQuery().trim().toLowerCase();
     const area = this.selectedArea();
     const sort = this.sortBy();
 

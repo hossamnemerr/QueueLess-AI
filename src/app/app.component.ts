@@ -1,5 +1,4 @@
-import { ChangeDetectionStrategy, Component, afterNextRender, inject } from '@angular/core';
-import { RouterOutlet } from '@angular/router';
+import { ChangeDetectionStrategy, Component, afterNextRender, inject } from '@angular/core';import { RouterOutlet } from '@angular/router';
 import { QueueStateService } from './core/services/queue.service';
 import { FooterComponent, NavbarComponent } from './shared/components/navbar-footer.component';
 
@@ -46,6 +45,8 @@ export class AppComponent {
   readonly queueService = inject(QueueStateService);
 
   constructor() {
+    this.queueService.checkMlStatus();
+
     afterNextRender(() => {
       try {
         const saved = localStorage.getItem('queueless_active_ticket');

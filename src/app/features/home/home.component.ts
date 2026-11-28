@@ -1,13 +1,14 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { QueueStateService } from '../../core/services/queue.service';
 import { ButtonComponent } from '../../shared/components/button.component';
 import { LabCardComponent } from '../../shared/components/lab-card.component';
+import { WaitRangePipe } from '../../shared/pipes/wait-range.pipe';
 
 @Component({
   selector: 'app-home',
   standalone: true,
-  imports: [RouterLink, ButtonComponent, LabCardComponent],
+  imports: [RouterLink, ButtonComponent, LabCardComponent, WaitRangePipe],
   template: `
     <!-- Hero Section -->
     <section class="hero">
@@ -41,15 +42,15 @@ import { LabCardComponent } from '../../shared/components/lab-card.component';
             <div class="p-stats">
               <div>
                 <small>Your queue number</small>
-                <div class="ticket-num">N-031</div>
+                <div class="ticket-num">{{ previewLab()?.nextTicketNumber }}</div>
               </div>
               <div>
                 <small>AI estimated wait</small>
-                <div class="wait-num">35–45 min</div>
+                <div class="wait-num">{{ previewWait() | waitRange }}</div>
               </div>
             </div>
             <div class="p-bar">
-              <strong>7 patients waiting</strong>
+              <strong>{{ (previewLab()?.waitingCount ?? 6) + 1 }} patients waiting</strong>
               <span>Includes you · excludes in service</span>
             </div>
           </div>
@@ -210,4 +211,13 @@ import { LabCardComponent } from '../../shared/components/lab-card.component';
 })
 export class HomeComponent {
   readonly queueService = inject(QueueStateService);
+
+  readonly previewLab = computed(() => this.queueService.getLabById('northstar'));
+  readonly previewWait = computed(
+    () => this.queueService.estimates()['northstar'] ?? 41.5 // local fallback for Northstar
+  );
+
+  constructor() {
+    this.queueService.loadLabEstimates();
+  }
 }
