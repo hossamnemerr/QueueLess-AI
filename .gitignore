@@ -47,3 +47,6 @@ AI/.venv/
 AI/__pycache__/
 AI/*.pkl
 *.pyc
+
+# Firebase cache
+.firebase/
