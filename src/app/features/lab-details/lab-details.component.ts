@@ -110,7 +110,7 @@ function cleanNameValidator(control: AbstractControl): ValidationErrors | null {
                 @if (liveEstimate(); as est) {
                   {{ est.predicted_wait_minutes | waitRange:true }}
                 } @else {
-                  {{ fallbackWait(currentLab) | waitRange }}
+                  {{ queueService.fallbackWait(currentLab) | waitRange }}
                 }
               </div>
               @if (liveEstimate(); as est) {
@@ -121,8 +121,15 @@ function cleanNameValidator(control: AbstractControl): ValidationErrors | null {
             <div class="after-join-box">
               <strong>Your place after joining</strong>
               <div>Next queue number: <strong>{{ currentLab.nextTicketNumber }}</strong></div>
-              <small>{{ currentLab.waitingCount + 1 }} waiting, including you ({{ currentLab.waitingCount }} ahead + 1 in service)</small>
+              <small>{{ currentLab.waitingCount + 1 }} waiting, including you ({{ currentLab.waitingCount }} ahead of you · the patient in service is not counted)</small>
             </div>
+
+            @if (queueService.activeTicket(); as active) {
+              <div class="active-note" role="status">
+                You already hold ticket <strong>{{ active.ticketNumber }}</strong> at {{ active.laboratory.name }}.
+                Leave that queue from <a routerLink="/tracker">Track my queue</a> before joining another.
+              </div>
+            }
 
             <!-- Reactive Form with Input Validation -->
             <form [formGroup]="joinForm" (ngSubmit)="onJoin(currentLab)" class="join-form">
@@ -151,16 +158,26 @@ function cleanNameValidator(control: AbstractControl): ValidationErrors | null {
                 variant="navy"
                 type="submit"
                 class="submit-btn"
-                [disabled]="joinForm.invalid || queueService.loading()"
+                [disabled]="joinForm.invalid || queueService.loading() || queueService.hasTicket()"
               >
                 @if (queueService.loading()) {
                   Calculating ML Wait Time...
+                } @else if (queueService.hasTicket()) {
+                  Already in a queue
                 } @else {
                   Join Queue
                 }
               </button>
             </form>
           </aside>
+        </div>
+      </section>
+    } @else {
+      <section class="container page">
+        <div class="not-found">
+          <h2>Laboratory not found</h2>
+          <p class="muted">This laboratory does not exist. Pick one from the list.</p>
+          <a appButton variant="navy" routerLink="/laboratories">Find a laboratory</a>
         </div>
       </section>
     }
@@ -235,6 +252,18 @@ function cleanNameValidator(control: AbstractControl): ValidationErrors | null {
     .err-msg { color: #dc2626; font-size: 0.78rem; }
     .field-hint { color: var(--text-muted); font-size: 0.76rem; line-height: 1.4; }
     .submit-btn { width: 100%; margin-top: 0.5rem; }
+    .active-note {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      color: #92400e;
+      padding: 0.8rem 0.9rem;
+      border-radius: 0.65rem;
+      font-size: 0.82rem;
+      line-height: 1.45;
+      margin-bottom: 1rem;
+    }
+    .active-note a { color: inherit; font-weight: 600; }
+    .not-found { text-align: center; padding: 3rem; background: #ffffff; border-radius: 1rem; }
     @media (max-width: 850px) { .details-grid { grid-template-columns: 1fr; } }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -260,9 +289,9 @@ export class LabDetailsComponent implements AfterViewInit, HasUnsavedForm {
 
   constructor() {
     const sub = this.route.paramMap.subscribe((params) => {
-      const id = params.get('id') || 'northstar';
-      const found = this.queueService.getLabById(id);
+      const found = this.queueService.getLabById(params.get('id') ?? '');
       this.lab.set(found);
+      this.liveEstimate.set(null);
       if (found) {
         this.refreshEstimate(found);
       }
@@ -281,10 +310,6 @@ export class LabDetailsComponent implements AfterViewInit, HasUnsavedForm {
     });
   }
 
-  fallbackWait(currentLab: Laboratory): number {
-    return (currentLab.waitingCount * currentLab.avgServiceTimeMin) / currentLab.activeDoctors + 2.5;
-  }
-
   hasUnsavedChanges(): boolean {
     return this.joinForm.dirty && !this.submitted;
   }
@@ -298,10 +323,6 @@ export class LabDetailsComponent implements AfterViewInit, HasUnsavedForm {
     this.queueService.joinLaboratoryQueue(currentLab, patientName.trim(), visitType).subscribe({
       next: () => {
         this.submitted = true;
-        const ticket = this.queueService.activeTicket();
-        if (ticket) {
-          localStorage.setItem('queueless_active_ticket', JSON.stringify(ticket));
-        }
         this.router.navigate(['/joined']);
       },
       error: () => {

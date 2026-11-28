@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ViewEncapsulation, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 
 @Component({
   selector: 'button[appButton], a[appButton]',
@@ -31,7 +31,6 @@ import { ChangeDetectionStrategy, Component, ViewEncapsulation, input } from '@a
     :host(.variant-white) { background: #ffffff; color: var(--navy); }
     :host(:disabled) { opacity: 0.55; cursor: not-allowed; }
   `,
-  encapsulation: ViewEncapsulation.Emulated,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ButtonComponent {

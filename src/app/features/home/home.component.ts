@@ -29,6 +29,7 @@ import { WaitRangePipe } from '../../shared/pipes/wait-range.pipe';
         </div>
 
         <!-- Sample Queue Preview Card -->
+        @if (preview(); as p) {
         <div class="preview-frame">
           <div class="preview-top">
             <span>Sample Queue Preview</span>
@@ -36,26 +37,27 @@ import { WaitRangePipe } from '../../shared/pipes/wait-range.pipe';
           </div>
           <div class="preview-inner">
             <div class="p-header">
-              <strong>Northstar Diagnostics</strong>
+              <strong>{{ p.lab.name }}</strong>
               <span class="badge-open">Waiting</span>
             </div>
             <div class="p-stats">
               <div>
                 <small>Your queue number</small>
-                <div class="ticket-num">{{ previewLab()?.nextTicketNumber }}</div>
+                <div class="ticket-num">{{ p.lab.nextTicketNumber }}</div>
               </div>
               <div>
                 <small>AI estimated wait</small>
-                <div class="wait-num">{{ previewWait() | waitRange }}</div>
+                <div class="wait-num">{{ p.wait | waitRange }}</div>
               </div>
             </div>
             <div class="p-bar">
-              <strong>{{ (previewLab()?.waitingCount ?? 6) + 1 }} patients waiting</strong>
+              <strong>{{ p.lab.waitingCount + 1 }} patients waiting</strong>
               <span>Includes you · excludes in service</span>
             </div>
           </div>
           <p class="preview-caption">A place in line, not an appointment time.</p>
         </div>
+        }
       </div>
     </section>
 
@@ -212,10 +214,11 @@ import { WaitRangePipe } from '../../shared/pipes/wait-range.pipe';
 export class HomeComponent {
   readonly queueService = inject(QueueStateService);
 
-  readonly previewLab = computed(() => this.queueService.getLabById('northstar'));
-  readonly previewWait = computed(
-    () => this.queueService.estimates()['northstar'] ?? 41.5 // local fallback for Northstar
-  );
+  // Sample card on the hero: Northstar with the same estimate the lab cards show.
+  readonly preview = computed(() => {
+    const lab = this.queueService.getLabById('northstar');
+    return lab ? { lab, wait: this.queueService.estimatedWait(lab) } : null;
+  });
 
   constructor() {
     this.queueService.loadLabEstimates();

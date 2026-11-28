@@ -25,8 +25,8 @@ import { WaitRangePipe } from '../../shared/pipes/wait-range.pipe';
         <!-- Dark Navy Hero Banner -->
         <div class="navy-banner">
           <div class="banner-head">
-            <h2>Your turn is getting closer.</h2>
-            <span class="badge-open">Waiting · {{ ticket.patients_ahead }} waiting ahead</span>
+            <h2>{{ isYourTurn() ? "It's your turn — please head to the counter." : 'Your turn is getting closer.' }}</h2>
+            <span class="badge-open">{{ isYourTurn() ? 'Your turn' : 'Waiting · ' + ticket.patients_ahead + ' waiting ahead' }}</span>
           </div>
 
           <div class="four-cards">
@@ -66,8 +66,8 @@ import { WaitRangePipe } from '../../shared/pipes/wait-range.pipe';
 
           <div class="four-steps">
             <div><strong>1. Joined</strong><span>{{ ticket.joinedAt | date:'shortTime' }} · {{ ticket.ticketNumber }} assigned</span></div>
-            <div class="active-step"><strong>2. Waiting</strong><span>You are here · {{ ticket.patients_ahead }} waiting ahead</span></div>
-            <div><strong>3. Your turn</strong><span>Show your number when called</span></div>
+            <div [class.active-step]="!isYourTurn()"><strong>2. Waiting</strong><span>{{ isYourTurn() ? 'Done waiting' : 'You are here · ' + ticket.patients_ahead + ' waiting ahead' }}</span></div>
+            <div [class.active-step]="isYourTurn()"><strong>3. Your turn</strong><span>{{ isYourTurn() ? 'You are here · show your number' : 'Show your number when called' }}</span></div>
             <div><strong>4. Completed</strong><span>After your laboratory visit</span></div>
           </div>
         </div>
@@ -193,6 +193,8 @@ export class TrackQueueComponent {
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
 
+  readonly isYourTurn = computed(() => this.queueService.activeTicket()?.patients_ahead === 0);
+
   readonly advancedPlaces = computed(() => {
     const t = this.queueService.activeTicket();
     if (!t) return 0;
@@ -228,7 +230,6 @@ export class TrackQueueComponent {
   }
 
   onLeave(): void {
-    localStorage.removeItem('queueless_active_ticket');
     this.queueService.leaveQueue();
     this.router.navigate(['/laboratories']);
   }

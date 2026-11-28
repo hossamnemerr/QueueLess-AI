@@ -9,6 +9,21 @@ import {
 } from '../models/queue.model';
 import { API_BASE_URL } from '../tokens/api.token';
 
+const TICKET_STORAGE_KEY = 'queueless_active_ticket';
+
+// Offline estimate = base minutes + one average service time per waiting patient.
+// avgServiceTimeMin below is the mean service_duration per lab in the training data (AI/),
+// and the base matches the intercept of wait_time vs. patients ahead in that data.
+const FALLBACK_BASE_MIN = 2.5;
+
+/** "N-031" -> "N-032" (keeps the prefix and the zero padding). */
+function nextTicketNumber(ticket: string): string {
+  const match = /^(.*?)(\d+)$/.exec(ticket);
+  if (!match) return ticket;
+  const [, prefix, digits] = match;
+  return `${prefix}${String(Number(digits) + 1).padStart(digits.length, '0')}`;
+}
+
 const INITIAL_LABS: Laboratory[] = [
   {
     id: 'clearview',
@@ -20,7 +35,7 @@ const INITIAL_LABS: Laboratory[] = [
     nowServingNumber: 'C-014',
     nextTicketNumber: 'C-016',
     activeDoctors: 1,
-    avgServiceTimeMin: 12.0,
+    avgServiceTimeMin: 10.7,
     hours: '8:30 AM–10:30 PM',
     services: ['Routine blood tests', 'Thyroid panel', 'Vitamin screening'],
     description:
@@ -36,7 +51,7 @@ const INITIAL_LABS: Laboratory[] = [
     nowServingNumber: 'H-018',
     nextTicketNumber: 'H-022',
     activeDoctors: 1,
-    avgServiceTimeMin: 8.0,
+    avgServiceTimeMin: 10.9,
     hours: '8:30 AM–10:30 PM',
     services: ['Complete blood count', 'Glucose tests', 'Allergy panel'],
     description:
@@ -52,7 +67,7 @@ const INITIAL_LABS: Laboratory[] = [
     nowServingNumber: 'N-024',
     nextTicketNumber: 'N-031',
     activeDoctors: 1,
-    avgServiceTimeMin: 6.5,
+    avgServiceTimeMin: 10.9,
     hours: '8:30 AM–10:30 PM',
     services: ['Routine blood tests', 'Glucose tests', 'Lipid profile'],
     description:
@@ -68,7 +83,7 @@ const INITIAL_LABS: Laboratory[] = [
     nowServingNumber: 'E-041',
     nextTicketNumber: 'E-050',
     activeDoctors: 1,
-    avgServiceTimeMin: 6.2,
+    avgServiceTimeMin: 11.0,
     hours: '8:30 AM–10:30 PM',
     services: ['Pathology diagnostics', 'Hormone assays', 'Lipid profile'],
     description: 'Comprehensive clinical pathology facility with live virtual queue tracking.',
@@ -96,36 +111,60 @@ export class QueueStateService {
 
   readonly hasTicket = computed(() => this._activeTicket() !== null);
 
+  constructor() {
+    this.restoreFromStorage();
+  }
+
   getLabById(id: string): Laboratory | undefined {
     return this._labs().find((l) => l.id === id);
   }
 
-  // Payload expected by the trained model in AI/ai.py.
-  // queue_length includes the arriving patient; the model also uses the lab and arrival hour.
-  private buildPredictionPayload(lab: Laboratory) {
-    return {
+  /** Local estimate (minutes), used only while the ML API has not answered. */
+  fallbackWait(lab: Laboratory): number {
+    return (lab.waitingCount * lab.avgServiceTimeMin) / lab.activeDoctors + FALLBACK_BASE_MIN;
+  }
+
+  /** Best available estimate for a lab: the model's answer if we have it, else the fallback. */
+  estimatedWait(lab: Laboratory): number {
+    return this._estimates()[lab.id] ?? this.fallbackWait(lab);
+  }
+
+  // Single place that talks to POST /predict.
+  // queue_length includes the arriving patient; the model also takes the lab and arrival hour.
+  private predict(lab: Laboratory) {
+    return this.http.post<PredictionResponse>(`${this.apiUrl}/predict`, {
       lab_id: lab.labCode,
       queue_length: lab.waitingCount + 1,
       arrival_hour: new Date().getHours(),
-    };
+    });
   }
 
-  // Live preview call to FastAPI ML model when viewing a lab
+  private storeEstimate(labId: string, res: PredictionResponse): void {
+    this._estimates.update((map) => ({ ...map, [labId]: res.predicted_wait_minutes }));
+    this._mlConnected.set(true);
+  }
+
+  private clearEstimate(labId: string): void {
+    this._estimates.update((map) => {
+      const next = { ...map };
+      delete next[labId];
+      return next;
+    });
+  }
+
+  // Live preview call to the FastAPI ML model when viewing a lab
   fetchLabEstimate(lab: Laboratory) {
-    return this.http
-      .post<PredictionResponse>(`${this.apiUrl}/predict`, this.buildPredictionPayload(lab))
-      .pipe(
-        tap((res) => {
-          this._mlConnected.set(true);
-          this._apiError.set(null);
-          this._estimates.update((map) => ({ ...map, [lab.id]: res.predicted_wait_minutes }));
-        }),
-        catchError((err: Error) => {
-          this._mlConnected.set(false);
-          this._apiError.set(err.message);
-          return throwError(() => err);
-        })
-      );
+    return this.predict(lab).pipe(
+      tap((res) => {
+        this.storeEstimate(lab.id, res);
+        this._apiError.set(null);
+      }),
+      catchError((err: Error) => {
+        this._mlConnected.set(false);
+        this._apiError.set(err.message);
+        return throwError(() => err);
+      })
+    );
   }
 
   // Silent health check so the status strip is accurate on every page load.
@@ -140,65 +179,76 @@ export class QueueStateService {
   loadLabEstimates(): void {
     for (const lab of this._labs()) {
       if (this._estimates()[lab.id] !== undefined) continue;
-      this.http
-        .post<PredictionResponse>(`${this.apiUrl}/predict`, this.buildPredictionPayload(lab))
-        .subscribe({
-          next: (res) => {
-            this._estimates.update((map) => ({ ...map, [lab.id]: res.predicted_wait_minutes }));
-            this._mlConnected.set(true);
-          },
-          error: () => {
-            // Keep the local estimate on the card; the details page reports the offline state.
-          },
-        });
+      this.predict(lab).subscribe({
+        next: (res) => this.storeEstimate(lab.id, res),
+        error: () => {
+          // Keep the local estimate on the card; the details page reports the offline state.
+        },
+      });
     }
   }
 
   // Join virtual queue and store live ML prediction
   joinLaboratoryQueue(lab: Laboratory, patientName: string, visitType: VisitType) {
+    if (this._activeTicket()) {
+      return throwError(
+        () => new Error('You already have an active queue ticket. Leave it before joining another.')
+      );
+    }
+
     this._loading.set(true);
     this._apiError.set(null);
 
-    return this.http
-      .post<PredictionResponse>(`${this.apiUrl}/predict`, this.buildPredictionPayload(lab))
-      .pipe(
-        tap((res) => {
-          const now = new Date();
-          const ticket: ActiveQueueTicket = {
-            ...res,
-            ticketNumber: lab.nextTicketNumber,
-            patientName,
-            visitType,
-            laboratory: lab,
-            joinedAt: now,
-            lastUpdated: now,
-            initialWaitingCount: lab.waitingCount,
-          };
+    return this.predict(lab).pipe(
+      tap((res) => {
+        const now = new Date();
+        this._activeTicket.set({
+          ...res,
+          ticketNumber: lab.nextTicketNumber,
+          patientName,
+          visitType,
+          laboratory: lab,
+          joinedAt: now,
+          lastUpdated: now,
+          initialWaitingCount: lab.waitingCount,
+        });
+        this.occupySpot(lab.id);
+        this._mlConnected.set(true);
+        this._loading.set(false);
+        this.persistTicket();
+      }),
+      catchError((err: Error) => {
+        this._loading.set(false);
+        this._apiError.set(err.message);
+        return throwError(() => err);
+      })
+    );
+  }
 
-          this._activeTicket.set(ticket);
-          this._mlConnected.set(true);
-          this._loading.set(false);
+  // The patient takes the next ticket number and adds one to the lab's waiting line.
+  private occupySpot(labId: string): void {
+    this._labs.update((list) =>
+      list.map((item) =>
+        item.id === labId
+          ? {
+              ...item,
+              waitingCount: item.waitingCount + 1,
+              nextTicketNumber: nextTicketNumber(item.nextTicketNumber),
+            }
+          : item
+      )
+    );
+    this.clearEstimate(labId); // the cached estimate for this lab is now stale
+  }
 
-          // Update lab waiting count immutably
-          this._labs.update((list) =>
-            list.map((item) =>
-              item.id === lab.id ? { ...item, waitingCount: item.waitingCount + 1 } : item
-            )
-          );
-
-          // The cached estimate for this lab is now stale.
-          this._estimates.update((map) => {
-            const next = { ...map };
-            delete next[lab.id];
-            return next;
-          });
-        }),
-        catchError((err: Error) => {
-          this._loading.set(false);
-          this._apiError.set(err.message);
-          return throwError(() => err);
-        })
-      );
+  // Leaving frees the spot in the line. Ticket numbers are never reused.
+  private releaseSpot(labId: string): void {
+    this._labs.update((list) =>
+      list.map((item) =>
+        item.id === labId ? { ...item, waitingCount: Math.max(0, item.waitingCount - 1) } : item
+      )
+    );
+    this.clearEstimate(labId);
   }
 
   private formatTurnTime(minutes: number): string {
@@ -224,21 +274,56 @@ export class QueueStateService {
         lastUpdated: new Date(),
       };
     });
-  }
-
-  restoreFromStorage(ticket: ActiveQueueTicket): void {
-    this._activeTicket.set({
-      ...ticket,
-      joinedAt: new Date(ticket.joinedAt),
-      lastUpdated: new Date(ticket.lastUpdated),
-    });
+    this.persistTicket();
   }
 
   leaveQueue(): void {
+    const ticket = this._activeTicket();
+    if (!ticket) return;
     this._activeTicket.set(null);
+    this.releaseSpot(ticket.laboratory.id);
+    this.persistTicket();
   }
 
   dismissError(): void {
     this._apiError.set(null);
+  }
+
+  // --- persistence: the active ticket survives a page refresh -----------------------------
+
+  private persistTicket(): void {
+    try {
+      const ticket = this._activeTicket();
+      if (ticket) {
+        localStorage.setItem(TICKET_STORAGE_KEY, JSON.stringify(ticket));
+      } else {
+        localStorage.removeItem(TICKET_STORAGE_KEY);
+      }
+    } catch {
+      // Storage can be unavailable (private mode / quota); the app keeps working in memory.
+    }
+  }
+
+  private restoreFromStorage(): void {
+    try {
+      const saved = localStorage.getItem(TICKET_STORAGE_KEY);
+      if (!saved) return;
+      const ticket = JSON.parse(saved) as ActiveQueueTicket;
+      if (!this.getLabById(ticket.laboratory?.id)) throw new Error('Unknown laboratory');
+
+      this._activeTicket.set({
+        ...ticket,
+        joinedAt: new Date(ticket.joinedAt),
+        lastUpdated: new Date(ticket.lastUpdated),
+      });
+      // The lab list resets on refresh, so re-apply the spot this ticket occupies.
+      this.occupySpot(ticket.laboratory.id);
+    } catch {
+      try {
+        localStorage.removeItem(TICKET_STORAGE_KEY);
+      } catch {
+        /* ignore */
+      }
+    }
   }
 }

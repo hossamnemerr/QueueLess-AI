@@ -87,12 +87,6 @@ export class LabCardComponent {
 
   readonly lab = input.required<Laboratory>();
 
-  // Use the trained model's estimate when it is available, otherwise a local fallback.
-  readonly estimate = computed(
-    () => this.queueService.estimates()[this.lab().id] ?? this.estimatedMinutes()
-  );
-
-  estimatedMinutes(): number {
-    return (this.lab().waitingCount * this.lab().avgServiceTimeMin) / this.lab().activeDoctors + 2.5;
-  }
+  // The trained model's estimate when available, otherwise the local fallback.
+  readonly estimate = computed(() => this.queueService.estimatedWait(this.lab()));
 }

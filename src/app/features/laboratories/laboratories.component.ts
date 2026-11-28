@@ -23,12 +23,12 @@ import { LabCardComponent } from '../../shared/components/lab-card.component';
       <div class="search-bar">
         <input
           type="text"
-          [(ngModel)]="searchTerm"
+          [ngModel]="searchQuery()"
           (ngModelChange)="searchQuery.set($event)"
           placeholder="Search by lab name or area"
           aria-label="Search by lab name or area"
         />
-        <select [(ngModel)]="areaValue" (ngModelChange)="selectedArea.set($event)" aria-label="Filter by area">
+        <select [ngModel]="selectedArea()" (ngModelChange)="selectedArea.set($event)" aria-label="Filter by area">
           <option value="ALL">All areas</option>
           <option value="Eastside">Eastside</option>
           <option value="Riverside">Riverside</option>
@@ -40,7 +40,7 @@ import { LabCardComponent } from '../../shared/components/lab-card.component';
 
       <div class="list-header">
         <h2>All laboratories ({{ filteredLabs().length }})</h2>
-        <select [(ngModel)]="sortValue" (ngModelChange)="sortBy.set($event)" aria-label="Sort laboratories">
+        <select [ngModel]="sortBy()" (ngModelChange)="sortBy.set($event)" aria-label="Sort laboratories">
           <option value="wait">Shortest wait</option>
           <option value="queue">Fewest waiting</option>
           <option value="name">Name (A–Z)</option>
@@ -111,10 +111,6 @@ import { LabCardComponent } from '../../shared/components/lab-card.component';
 export class LaboratoriesComponent {
   private readonly queueService = inject(QueueStateService);
 
-  searchTerm = '';
-  areaValue = 'ALL';
-  sortValue = 'wait';
-
   readonly searchQuery = signal('');
   readonly selectedArea = signal('ALL');
   readonly sortBy = signal('wait');
@@ -127,7 +123,6 @@ export class LaboratoriesComponent {
     const q = this.searchQuery().trim().toLowerCase();
     const area = this.selectedArea();
     const sort = this.sortBy();
-    const estimates = this.queueService.estimates();
 
     return this.queueService
       .labs()
@@ -140,20 +135,13 @@ export class LaboratoriesComponent {
       .sort((a, b) => {
         if (sort === 'name') return a.name.localeCompare(b.name);
         if (sort === 'queue') return a.waitingCount - b.waitingCount;
-        const waitA =
-          estimates[a.id] ?? (a.waitingCount * a.avgServiceTimeMin) / a.activeDoctors;
-        const waitB =
-          estimates[b.id] ?? (b.waitingCount * b.avgServiceTimeMin) / b.activeDoctors;
-        return waitA - waitB;
+        return this.queueService.estimatedWait(a) - this.queueService.estimatedWait(b);
       });
   });
 
   resetFilters(): void {
-    this.searchTerm = '';
-    this.areaValue = 'ALL';
     this.searchQuery.set('');
     this.selectedArea.set('ALL');
-    this.sortValue = 'wait';
     this.sortBy.set('wait');
   }
 }

@@ -1,4 +1,5 @@
 import os
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Optional
 import joblib
@@ -10,7 +11,7 @@ from pydantic import BaseModel
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import ElasticNet
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.model_selection import GridSearchCV, train_test_split
+from sklearn.model_selection import GridSearchCV
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeRegressor
@@ -22,8 +23,6 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 TRAIN_DATA_PATH = os.path.join(BASE_DIR, "QueueLess_AI_Train_Set.csv")
 TEST_DATA_PATH = os.path.join(BASE_DIR, "QueueLess_AI_Test_Set.csv")
-PREPROCESSED_DATA_PATH = os.path.join(BASE_DIR, "QueueLess_AI_Preprocessed.csv")
-RAW_DATA_PATH = os.path.join(BASE_DIR, "4_5787210892236037278.csv")
 SAVED_MODEL_PATH = os.path.join(BASE_DIR, "queueless_wait_time_model.pkl")
 
 LAB_FEATURE_COLUMNS = ["lab_LAB_01", "lab_LAB_02", "lab_LAB_03", "lab_LAB_04"]
@@ -42,25 +41,14 @@ cached_model = None
 # 2. LOAD & CLEAN DATASETS
 # ==============================================================================
 def load_and_clean_datasets():
-    if os.path.exists(TRAIN_DATA_PATH) and os.path.exists(TEST_DATA_PATH):
-        train_dataset = pd.read_csv(TRAIN_DATA_PATH)
-        test_dataset = pd.read_csv(TEST_DATA_PATH)
-    elif os.path.exists(PREPROCESSED_DATA_PATH):
-        full_dataset = pd.read_csv(PREPROCESSED_DATA_PATH)
-        encoded_dataset = pd.get_dummies(full_dataset, columns=["lab_id"], prefix="lab", dtype=int)
-        train_dataset, test_dataset = train_test_split(encoded_dataset, test_size=0.2, random_state=42)
-    elif os.path.exists(RAW_DATA_PATH):
-        raw_dataset = pd.read_csv(RAW_DATA_PATH)
-        raw_dataset["arrival_time"] = pd.to_datetime(raw_dataset["arrival_time"], errors="coerce")
-        raw_dataset = raw_dataset.dropna(subset=["arrival_time", "wait_time"]).sort_values("arrival_time")
-        raw_dataset["arrival_hour"] = raw_dataset["arrival_time"].dt.hour
-        selected_dataset = raw_dataset[["lab_id", "queue_length", "arrival_hour", "wait_time"]]
-        encoded_dataset = pd.get_dummies(selected_dataset, columns=["lab_id"], prefix="lab", dtype=int)
-        split_index = int(len(encoded_dataset) * 0.8)
-        train_dataset = encoded_dataset.iloc[:split_index].copy()
-        test_dataset = encoded_dataset.iloc[split_index:].copy()
-    else:
-        raise FileNotFoundError("Dataset CSV files were not found in the AI folder.")
+    # The fixed train/test split is shipped as CSV files so every run (and every teammate)
+    # evaluates on exactly the same rows. Raw -> preprocessed -> split files are kept in this
+    # folder as the data's history; the model only reads the two split files.
+    if not (os.path.exists(TRAIN_DATA_PATH) and os.path.exists(TEST_DATA_PATH)):
+        raise FileNotFoundError("QueueLess_AI_Train_Set.csv / QueueLess_AI_Test_Set.csv not found in the AI folder.")
+
+    train_dataset = pd.read_csv(TRAIN_DATA_PATH)
+    test_dataset = pd.read_csv(TEST_DATA_PATH)
 
     train_dataset = train_dataset.dropna()
     train_dataset = train_dataset[train_dataset["wait_time"] >= 0]
@@ -162,6 +150,16 @@ def train_and_compare_models():
     print(f"\nSaved final model -> {SAVED_MODEL_PATH}")
 
 
+def get_model():
+    """Load the saved model once; train and save it first if the .pkl does not exist yet."""
+    global cached_model
+    if cached_model is None:
+        if not os.path.exists(SAVED_MODEL_PATH):
+            train_and_compare_models()
+        cached_model = joblib.load(SAVED_MODEL_PATH)
+    return cached_model
+
+
 # ==============================================================================
 # 5. REAL-TIME PREDICTION + INPUT VALIDATION + UI EXPLANATION
 # ==============================================================================
@@ -182,12 +180,6 @@ def predict_wait_time(
     if hour_of_day < 0 or hour_of_day > 23:
         raise ValueError("arrival_hour must be between 0 and 23.")
 
-    global cached_model
-    if cached_model is None:
-        if not os.path.exists(SAVED_MODEL_PATH):
-            train_and_compare_models()
-        cached_model = joblib.load(SAVED_MODEL_PATH)
-
     patient_record = pd.DataFrame([{
         "queue_length": int(queue_length),
         "arrival_hour": hour_of_day,
@@ -198,7 +190,7 @@ def predict_wait_time(
     }])
 
     engineered_record = build_features(patient_record)
-    raw_prediction = float(cached_model.predict(engineered_record)[0])
+    raw_prediction = float(get_model().predict(engineered_record)[0])
     predicted_wait_minutes = round(max(0.0, raw_prediction), 1)
 
     patients_ahead = max(0, int(queue_length) - 1)
@@ -222,12 +214,18 @@ def predict_wait_time(
 # ==============================================================================
 # 6. FASTAPI SERVER FOR FRONTEND CONNECTION
 # ==============================================================================
-app = FastAPI(title="QueueLess AI API")
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    get_model()  # load (or train once) at startup so the first request is fast and errors show early
+    yield
+
+
+app = FastAPI(title="QueueLess AI API", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
 class QueuePredictionRequest(BaseModel):
-    lab_id: str = "LAB_03"
+    lab_id: str
     queue_length: int
     arrival_hour: Optional[int] = None
 
