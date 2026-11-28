@@ -47,14 +47,17 @@ cd AI
 .\.venv\Scripts\python.exe ai.py
 ```
 
-This compares ElasticNet, Decision Tree and Random Forest with `GridSearchCV` (5-fold), prints CV MAE, test MAE, RMSE and R² for each, and saves the final ElasticNet pipeline to `queueless_wait_time_model.pkl`. The script trains and exits; it does not start the server. The API loads the saved file on its first prediction, so restart the API after retraining if it is already running.
+This compares ElasticNet, Decision Tree and Random Forest with `GridSearchCV` (5-fold) on the fixed train/test split files, prints CV MAE, test MAE, RMSE and R² for each, and saves the final ElasticNet pipeline to `queueless_wait_time_model.pkl`. The script trains and exits; it does not start the server.
+
+The API loads the saved model once at startup (and trains it first if the `.pkl` does not exist, which is why the file is git-ignored: it is rebuilt on each machine). Restart the API after retraining if it is already running.
 
 ### Model
 
 - **Final model:** `StandardScaler + ElasticNet(alpha=0.01, l1_ratio=0.8)`.
 - **Features:** queue length, arrival hour, peak-hour flag, peak × queue interaction, and one-hot laboratory id.
-- **Dataset:** queue lengths 1–7, so longer queues (e.g. Evergreen with 8 waiting → queue length 9) are extrapolations.
-- `visit_type` is stored on the ticket but is **not** a model feature; the form no longer refetches the estimate when it changes, and queue order remains first-come, first-served.
+- **Dataset:** 4,200 visits (3,360 train / 840 test). About 87 % of them have `queue_length = 1` and the longest queue is 7 (and only 4 in LAB_04), so the longer demo queues in the UI (e.g. Evergreen with 8 waiting → queue length 9) are extrapolations of the linear trend.
+- **What the model really uses:** in this dataset the waiting time is driven almost entirely by `queue_length` (roughly +12 min per extra person). Re-fitting ElasticNet with `queue_length` alone gives the same test MAE (3.65), so the laboratory, hour and peak-hour features have only a very small effect.
+- `visit_type` is **not** a model feature (it is only saved on the ticket); queue order is first-come, first-served.
 
 | Algorithm | CV MAE | Test MAE | RMSE | R² |
 | --- | --- | --- | --- | --- |
@@ -76,9 +79,9 @@ ElasticNet is kept as the final model because it is interpretable and stable; th
 
 - `lab_id`: `LAB_01` (Clearview), `LAB_02` (Harbor), `LAB_03` (Northstar), `LAB_04` (Evergreen).
 - `queue_length`: waiting patients **including** the arriving patient (`waitingCount + 1`).
-- `arrival_hour`: the browser's current hour (the model uses it for peak-hour effects).
+- `arrival_hour`: the browser's current hour (used for the peak-hour features).
 
-The frontend sends exactly these three fields. `visit_type` is saved on the ticket but is not sent to the model.
+The frontend sends exactly these three fields. Validation errors return HTTP 400 (our own checks) or 422 (wrong types).
 
 The API exposes `GET /` (status) and `POST /predict`.
 
@@ -98,6 +101,8 @@ The API exposes `GET /` (status) and `POST /predict`.
 
 If the API is offline, the UI stays usable: lab cards and the details page fall back to a local estimate, an error banner explains that the ML server is offline, and joining a queue fails safely (no fake ticket is created).
 
+The local fallback is `waiting × average service time + 2.5 min`, using each laboratory's mean `service_duration` from the dataset. It is only a rough approximation (it runs a bit lower than the model for long queues).
+
 ## Pages
 
 | Route | Page |
@@ -115,11 +120,11 @@ AI/
 ├── ai.py                          # FastAPI server + 3-model comparison (ElasticNet final)
 ├── requirements.txt
 ├── run.ps1                        # one-command setup + start
-├── QueueLess_AI_Train_Set.csv
-├── QueueLess_AI_Test_Set.csv
-├── QueueLess_AI_Preprocessed.csv
-├── 4_5787210892236037278.csv      # raw dataset
-└── queueless_wait_time_model.pkl  # saved trained pipeline
+├── QueueLess_AI_Train_Set.csv     # used for training
+├── QueueLess_AI_Test_Set.csv      # used for evaluation
+├── QueueLess_AI_Preprocessed.csv  # cleaned full dataset (history; not read by the code)
+├── 4_5787210892236037278.csv      # raw dataset (history; not read by the code)
+└── queueless_wait_time_model.pkl  # generated on first run / training (git-ignored)
 
 src/
 ├── styles.css                       # Figma design tokens (navy, positive, mint, page bg)
@@ -155,10 +160,11 @@ Output goes to `dist/queueless-ui/browser`.
 
 ## Notes
 
-- The active queue ticket is stored in `localStorage` (`queueless_active_ticket`) so it survives a page refresh.
+- The active queue ticket is stored in `localStorage` (`queueless_active_ticket`) by `QueueStateService`, so it survives a page refresh (including its tracker progress).
+- Joining takes the next ticket number and adds one to the lab's waiting count; leaving frees the spot (ticket numbers are never reused). A patient can hold only one active ticket at a time.
 - Lab cards and the "Shortest wait" sort use the model's estimate once the API responds; the local formula is only an offline fallback.
 - The app pings `GET /` on load to show the live ML status.
-- The tracker advances the queue locally every 15 seconds to simulate patients being served and recalculates the expected turn time.
+- The tracker advances the queue locally every 15 seconds to simulate patients being served and recalculates the expected turn time; at 0 patients ahead it shows "It's your turn".
 - The queue line shows generic "Waiting" slots instead of invented ticket numbers.
-- `visit_type` is saved on the ticket only; it does not affect the model or the FCFS order.
 - This is a demonstration concept, not a medical service.
+# QueueLess-AI
