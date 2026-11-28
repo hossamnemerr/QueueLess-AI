@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { catchError, tap, throwError } from 'rxjs';
+import { catchError, map, tap, throwError } from 'rxjs';
 import {
   ActiveQueueTicket,
   Laboratory,
@@ -132,11 +132,19 @@ export class QueueStateService {
   // Single place that talks to POST /predict.
   // queue_length includes the arriving patient; the model also takes the lab and arrival hour.
   private predict(lab: Laboratory) {
-    return this.http.post<PredictionResponse>(`${this.apiUrl}/predict`, {
-      lab_id: lab.labCode,
-      queue_length: lab.waitingCount + 1,
-      arrival_hour: new Date().getHours(),
-    });
+    return this.http
+      .post<PredictionResponse>(`${this.apiUrl}/predict`, {
+        lab_id: lab.labCode,
+        queue_length: lab.waitingCount + 1,
+        arrival_hour: new Date().getHours(),
+      })
+      .pipe(
+        // The API server may run in UTC, so recompute the ETA in the visitor's local time.
+        map((res) => ({
+          ...res,
+          estimated_turn_time: this.formatTurnTime(res.predicted_wait_minutes),
+        }))
+      );
   }
 
   private storeEstimate(labId: string, res: PredictionResponse): void {

@@ -40,6 +40,29 @@ cd AI
 
 Open <http://127.0.0.1:8000/docs> for the interactive API docs.
 
+### Deploy the API on Vercel (no credit card, no Docker)
+
+The repository includes a serverless FastAPI function in `api/index.py` and a `vercel.json` that routes all requests to it. It loads the committed model directly and does not need Docker.
+
+1. Create a free Vercel account at <https://vercel.com/signup> and connect GitHub.
+2. Choose **Add New → Project**, then import `hossamnemerr/QueueLess-AI`.
+3. Set **Framework Preset** to **Other** and keep the root directory as the repository root.
+4. Deploy. Vercel reads `vercel.json` and `requirements.txt`; the function is available at `https://<project>.vercel.app/api`.
+5. Test:
+   - `GET https://<project>.vercel.app/api/`
+   - `POST https://<project>.vercel.app/api/predict` with `{ "lab_id": "LAB_03", "queue_length": 7, "arrival_hour": 13 }`
+6. Put the API base URL in `src/environments/environment.prod.ts`:
+   ```ts
+   apiBaseUrl: 'https://<project>.vercel.app/api',
+   ```
+7. Rebuild and redeploy Firebase:
+   ```bash
+   npm run build
+   firebase deploy --only hosting
+   ```
+
+Vercel's free Hobby plan does not require a credit card. The function is intentionally lightweight (no pandas); `requirements.txt` pins scikit-learn, NumPy, SciPy and joblib to the versions used to train the model. If the function exceeds Vercel's size limit, use the Hugging Face Spaces option below.
+
 ### Deploy the API on Hugging Face Spaces (no credit card)
 
 Hugging Face Spaces can host the FastAPI service for free with Docker and does not require a credit card.
