@@ -1,4 +1,4 @@
-# QueueLess AI — Angular Frontend
+# QueueLess AI
 
 Virtual laboratory queue UI built with **Angular 20** (standalone components, signals, lazy-loaded routes) and connected to a FastAPI machine-learning endpoint for waiting-time predictions.
 
