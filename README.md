@@ -13,7 +13,7 @@ Then open <http://localhost:4200>.
 
 ## ML API (FastAPI)
 
-The Angular app calls `POST http://127.0.0.1:8000/predict` during local development. The trained ElasticNet model and datasets live in the `AI/` folder. For the Firebase deployment, point the app at the public Render URL instead of `127.0.0.1` (see “Deploy the API on Render” below).
+The Angular app calls `POST http://127.0.0.1:8000/predict` during local development. The trained ElasticNet model and datasets live in the `AI/` folder. For the Firebase deployment, point the app at a public HTTPS API URL instead of `127.0.0.1` (see the deployment sections below).
 
 ### First-time setup
 
@@ -40,7 +40,35 @@ cd AI
 
 Open <http://127.0.0.1:8000/docs> for the interactive API docs.
 
+### Deploy the API on Hugging Face Spaces (no credit card)
+
+Hugging Face Spaces can host the FastAPI service for free with Docker and does not require a credit card.
+
+1. Create a free account at <https://huggingface.co/join>.
+2. Create a new **Docker** Space at <https://huggingface.co/new-space> (for example `queueless-ai-api`), with the free CPU basic hardware.
+3. Upload the contents of the `huggingface/` folder to the Space:
+   - `Dockerfile`
+   - `README.md`
+   - `ai.py`
+   - `requirements.txt`
+   - `queueless_wait_time_model.pkl`
+4. Wait for the Space build to finish, then copy its public URL from the Space page. It looks like `https://<username>-queueless-ai-api.hf.space`.
+5. Put that URL in `src/environments/environment.prod.ts`:
+   ```ts
+   apiBaseUrl: 'https://<username>-queueless-ai-api.hf.space',
+   ```
+6. Rebuild and redeploy Firebase:
+   ```bash
+   npm run build
+   firebase deploy --only hosting
+   ```
+7. Open the Space URL once before a demo: free Spaces sleep after inactivity and the first request can take 30–60 seconds.
+
+The Space is inference-only: it ships with the trained `.pkl` and does not need the CSV files. If you retrain the model locally, copy the new `.pkl` into `huggingface/` and re-upload it.
+
 ### Deploy the API on Render (for Firebase Hosting)
+
+Render may ask for a credit card. If it does, use the Hugging Face Spaces option above instead.
 
 Firebase Hosting serves the Angular files only; it cannot run Python. Deploy the FastAPI service separately:
 
@@ -58,7 +86,7 @@ Firebase Hosting serves the Angular files only; it cannot run Python. Deploy the
    ```
 6. Open the Render URL once before a demo: the free service sleeps after inactivity and the first request can take 30–60 seconds.
 
-The API is already HTTPS-ready and allows the Firebase origin (`allow_origins=["*"]`). The frontend must call the Render URL, not `127.0.0.1`. Local development still uses `src/environments/environment.ts` (`http://127.0.0.1:8000`), because the production build replaces it with `environment.prod.ts`. `AI/requirements.txt` is pinned to the versions used to train the committed model.
+The API is already HTTPS-ready and allows the Firebase origin (`allow_origins=["*"]`). The frontend must call the public API URL, not `127.0.0.1`. Local development still uses `src/environments/environment.ts` (`http://127.0.0.1:8000`), because the production build replaces it with `environment.prod.ts`. `AI/requirements.txt` is pinned to the versions used to train the committed model.
 
 ### Train the model
 
