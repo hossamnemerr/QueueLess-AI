@@ -6,7 +6,6 @@ import { ChangeDetectionStrategy, Component, ViewEncapsulation, input } from '@a
   template: `<ng-content />`,
   host: {
     '[class.variant-navy]': "variant() === 'navy'",
-    '[class.variant-positive]': "variant() === 'positive'",
     '[class.variant-outline]': "variant() === 'outline'",
     '[class.variant-white]': "variant() === 'white'",
   },
@@ -27,8 +26,6 @@ import { ChangeDetectionStrategy, Component, ViewEncapsulation, input } from '@a
     }
     :host(.variant-navy) { background: var(--navy); color: #ffffff; }
     :host(.variant-navy:hover:not(:disabled)) { background: var(--navy-hover); }
-    :host(.variant-positive) { background: var(--positive); color: #ffffff; }
-    :host(.variant-positive:hover:not(:disabled)) { background: var(--positive-hover); }
     :host(.variant-outline) { background: #ffffff; color: var(--text-main); border-color: var(--border-light); }
     :host(.variant-outline:hover:not(:disabled)) { background: #f8fafc; border-color: #b8c7d9; }
     :host(.variant-white) { background: #ffffff; color: var(--navy); }
@@ -38,5 +35,5 @@ import { ChangeDetectionStrategy, Component, ViewEncapsulation, input } from '@a
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ButtonComponent {
-  readonly variant = input<'navy' | 'positive' | 'outline' | 'white'>('navy');
+  readonly variant = input<'navy' | 'outline' | 'white'>('navy');
 }

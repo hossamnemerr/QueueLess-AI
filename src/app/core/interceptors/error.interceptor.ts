@@ -2,11 +2,14 @@ import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { catchError, throwError } from 'rxjs';
 
 export const apiErrorInterceptor: HttpInterceptorFn = (req, next) => {
-  const cloned = req.clone({
-    setHeaders: { 'Content-Type': 'application/json' },
-  });
+  // HttpClient serializes object bodies as JSON itself; only set the header when a body exists.
+  // Adding it to GET requests would trigger an unnecessary CORS preflight.
+  const hasBody = req.body !== null && req.body !== undefined;
+  const request = hasBody
+    ? req.clone({ setHeaders: { 'Content-Type': 'application/json' } })
+    : req;
 
-  return next(cloned).pipe(
+  return next(request).pipe(
     catchError((err: HttpErrorResponse) => {
       const msg =
         err.error?.detail ||

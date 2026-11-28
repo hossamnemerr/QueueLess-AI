@@ -143,5 +143,6 @@ export class QueueJoinedComponent {
   copyTicket(code: string): void {
     navigator.clipboard?.writeText(code);
     this.copied.set(true);
+    setTimeout(() => this.copied.set(false), 2000);
   }
 }

@@ -138,12 +138,13 @@ function cleanNameValidator(control: AbstractControl): ValidationErrors | null {
                 <small class="err-msg">Please enter at least 3 characters for your name.</small>
               }
 
-              <label for="visitType">Visit Priority / Type</label>
-              <select id="visitType" formControlName="visitType" (change)="refreshEstimate(currentLab)">
+              <label for="visitType">Visit type</label>
+              <select id="visitType" formControlName="visitType">
                 <option value="New Consultation">New Consultation (Standard)</option>
                 <option value="Follow-up">Follow-up Visit</option>
-                <option value="Urgent">Urgent (Priority Fast-Track)</option>
+                <option value="Urgent">Urgent</option>
               </select>
+              <small class="field-hint">Saved on your ticket. Queue order is first-come, first-served.</small>
 
               <button
                 appButton
@@ -232,6 +233,7 @@ function cleanNameValidator(control: AbstractControl): ValidationErrors | null {
     .join-form input:focus, .join-form select:focus { border-color: var(--positive); }
     .join-form input.ng-invalid.ng-touched { border-color: #dc2626; }
     .err-msg { color: #dc2626; font-size: 0.78rem; }
+    .field-hint { color: var(--text-muted); font-size: 0.76rem; line-height: 1.4; }
     .submit-btn { width: 100%; margin-top: 0.5rem; }
     @media (max-width: 850px) { .details-grid { grid-template-columns: 1fr; } }
   `,
@@ -273,8 +275,7 @@ export class LabDetailsComponent implements AfterViewInit, HasUnsavedForm {
   }
 
   refreshEstimate(currentLab: Laboratory): void {
-    const type = this.joinForm.controls.visitType.value;
-    this.queueService.fetchLabEstimate(currentLab, type).subscribe({
+    this.queueService.fetchLabEstimate(currentLab).subscribe({
       next: (res) => this.liveEstimate.set(res),
       error: () => this.liveEstimate.set(null),
     });

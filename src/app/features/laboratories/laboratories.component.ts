@@ -123,9 +123,11 @@ export class LaboratoriesComponent {
     this.queueService.loadLabEstimates();
   }
 
-  readonly filteredLabs = computed(() => {    const q = this.searchQuery().trim().toLowerCase();
+  readonly filteredLabs = computed(() => {
+    const q = this.searchQuery().trim().toLowerCase();
     const area = this.selectedArea();
     const sort = this.sortBy();
+    const estimates = this.queueService.estimates();
 
     return this.queueService
       .labs()
@@ -138,8 +140,10 @@ export class LaboratoriesComponent {
       .sort((a, b) => {
         if (sort === 'name') return a.name.localeCompare(b.name);
         if (sort === 'queue') return a.waitingCount - b.waitingCount;
-        const waitA = (a.waitingCount * a.avgServiceTimeMin) / a.activeDoctors;
-        const waitB = (b.waitingCount * b.avgServiceTimeMin) / b.activeDoctors;
+        const waitA =
+          estimates[a.id] ?? (a.waitingCount * a.avgServiceTimeMin) / a.activeDoctors;
+        const waitB =
+          estimates[b.id] ?? (b.waitingCount * b.avgServiceTimeMin) / b.activeDoctors;
         return waitA - waitB;
       });
   });
@@ -149,5 +153,7 @@ export class LaboratoriesComponent {
     this.areaValue = 'ALL';
     this.searchQuery.set('');
     this.selectedArea.set('ALL');
+    this.sortValue = 'wait';
+    this.sortBy.set('wait');
   }
 }

@@ -47,15 +47,22 @@ cd AI
 .\.venv\Scripts\python.exe ai.py
 ```
 
-This compares Linear, Ridge, Lasso and ElasticNet with `GridSearchCV` (5-fold), prints test MAE/RMSE/R² for each, and saves the best ElasticNet to `queueless_wait_time_model.pkl`. The API loads that file automatically.
+This compares ElasticNet, Decision Tree and Random Forest with `GridSearchCV` (5-fold), prints CV MAE, test MAE, RMSE and R² for each, and saves the final ElasticNet pipeline to `queueless_wait_time_model.pkl`. The script trains and exits; it does not start the server. The API loads the saved file on its first prediction, so restart the API after retraining if it is already running.
 
 ### Model
 
-- **Selected model:** `StandardScaler + ElasticNet(alpha=0.01, l1_ratio=0.9)`.
+- **Final model:** `StandardScaler + ElasticNet(alpha=0.01, l1_ratio=0.8)`.
 - **Features:** queue length, arrival hour, peak-hour flag, peak × queue interaction, and one-hot laboratory id.
-- **Test set:** R² ≈ 0.68, MAE ≈ 3.65 minutes.
 - **Dataset:** queue lengths 1–7, so longer queues (e.g. Evergreen with 8 waiting → queue length 9) are extrapolations.
-- `visit_type` is stored on the ticket but is **not** a model feature; queue order remains first-come, first-served.
+- `visit_type` is stored on the ticket but is **not** a model feature; the form no longer refetches the estimate when it changes, and queue order remains first-come, first-served.
+
+| Algorithm | CV MAE | Test MAE | RMSE | R² |
+| --- | --- | --- | --- | --- |
+| **ElasticNet (final)** | 3.77 | 3.65 | 4.72 | 0.6797 |
+| Decision Tree | 3.71 | 3.61 | 4.74 | 0.6762 |
+| Random Forest | 3.72 | 3.61 | 4.73 | 0.6778 |
+
+ElasticNet is kept as the final model because it is interpretable and stable; the tree models are included in the comparison for the report.
 
 ### Request body (sent by the frontend)
 
@@ -71,7 +78,9 @@ This compares Linear, Ridge, Lasso and ElasticNet with `GridSearchCV` (5-fold), 
 - `queue_length`: waiting patients **including** the arriving patient (`waitingCount + 1`).
 - `arrival_hour`: the browser's current hour (the model uses it for peak-hour effects).
 
-The frontend also sends `patients_ahead`, `active_doctors`, `avg_service_time_min` and `visit_type` as extra context; the current model ignores them.
+The frontend sends exactly these three fields. `visit_type` is saved on the ticket but is not sent to the model.
+
+The API exposes `GET /` (status) and `POST /predict`.
 
 ### Response
 
@@ -81,8 +90,8 @@ The frontend also sends `patients_ahead`, `active_doctors`, `avg_service_time_mi
   "lab_name": "Northstar Diagnostics",
   "queue_length": 7,
   "patients_ahead": 6,
-  "predicted_wait_minutes": 81.4,
-  "estimated_turn_time": "11:45 AM",
+  "predicted_wait_minutes": 81.3,
+  "estimated_turn_time": "09:06 PM",
   "explanation": "Estimated wait is ~81 mins at Northstar Diagnostics ..."
 }
 ```
@@ -103,7 +112,7 @@ If the API is offline, the UI stays usable: lab cards and the details page fall 
 
 ```text
 AI/
-├── ai.py                          # FastAPI server + ElasticNet training/prediction
+├── ai.py                          # FastAPI server + 3-model comparison (ElasticNet final)
 ├── requirements.txt
 ├── run.ps1                        # one-command setup + start
 ├── QueueLess_AI_Train_Set.csv
@@ -113,7 +122,7 @@ AI/
 └── queueless_wait_time_model.pkl  # saved trained pipeline
 
 src/
-├── styles.css                       # Figma design tokens (navy, teal, mint, page bg)
+├── styles.css                       # Figma design tokens (navy, positive, mint, page bg)
 └── app/
     ├── app.config.ts                # Router, HttpClient + interceptor, API base URL
     ├── app.routes.ts                # Routes + lazy loading + unsaved-changes guard
@@ -147,6 +156,9 @@ Output goes to `dist/queueless-ui/browser`.
 ## Notes
 
 - The active queue ticket is stored in `localStorage` (`queueless_active_ticket`) so it survives a page refresh.
-- Lab cards use the model's estimate once the API responds; the local formula is only an offline fallback.
-- The tracker advances the queue locally every 15 seconds to simulate patients being served.
+- Lab cards and the "Shortest wait" sort use the model's estimate once the API responds; the local formula is only an offline fallback.
+- The app pings `GET /` on load to show the live ML status.
+- The tracker advances the queue locally every 15 seconds to simulate patients being served and recalculates the expected turn time.
+- The queue line shows generic "Waiting" slots instead of invented ticket numbers.
+- `visit_type` is saved on the ticket only; it does not affect the model or the FCFS order.
 - This is a demonstration concept, not a medical service.

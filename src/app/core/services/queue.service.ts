@@ -13,7 +13,6 @@ const INITIAL_LABS: Laboratory[] = [
   {
     id: 'clearview',
     labCode: 'LAB_01',
-    prefix: 'C',
     name: 'Clearview Clinical Lab',
     area: 'Eastside',
     address: '98 Sunrise Street',
@@ -30,7 +29,6 @@ const INITIAL_LABS: Laboratory[] = [
   {
     id: 'harbor',
     labCode: 'LAB_02',
-    prefix: 'H',
     name: 'Harbor Medical Lab',
     area: 'Riverside',
     address: '42 Harbor Road',
@@ -47,7 +45,6 @@ const INITIAL_LABS: Laboratory[] = [
   {
     id: 'northstar',
     labCode: 'LAB_03',
-    prefix: 'N',
     name: 'Northstar Diagnostics',
     area: 'Central District',
     address: '18 Oak Avenue',
@@ -64,7 +61,6 @@ const INITIAL_LABS: Laboratory[] = [
   {
     id: 'evergreen',
     labCode: 'LAB_04',
-    prefix: 'E',
     name: 'Evergreen Pathology',
     area: 'West End',
     address: '7 Cedar Lane',
@@ -106,26 +102,18 @@ export class QueueStateService {
 
   // Payload expected by the trained model in AI/ai.py.
   // queue_length includes the arriving patient; the model also uses the lab and arrival hour.
-  private buildPredictionPayload(lab: Laboratory, visitType: VisitType) {
+  private buildPredictionPayload(lab: Laboratory) {
     return {
       lab_id: lab.labCode,
       queue_length: lab.waitingCount + 1,
       arrival_hour: new Date().getHours(),
-      // Extra context kept in the API contract (the current model does not use these fields).
-      patients_ahead: lab.waitingCount,
-      active_doctors: lab.activeDoctors,
-      avg_service_time_min: lab.avgServiceTimeMin,
-      visit_type: visitType,
     };
   }
 
   // Live preview call to FastAPI ML model when viewing a lab
-  fetchLabEstimate(lab: Laboratory, visitType: VisitType = 'New Consultation') {
+  fetchLabEstimate(lab: Laboratory) {
     return this.http
-      .post<PredictionResponse>(
-        `${this.apiUrl}/predict`,
-        this.buildPredictionPayload(lab, visitType)
-      )
+      .post<PredictionResponse>(`${this.apiUrl}/predict`, this.buildPredictionPayload(lab))
       .pipe(
         tap((res) => {
           this._mlConnected.set(true);
@@ -153,10 +141,7 @@ export class QueueStateService {
     for (const lab of this._labs()) {
       if (this._estimates()[lab.id] !== undefined) continue;
       this.http
-        .post<PredictionResponse>(
-          `${this.apiUrl}/predict`,
-          this.buildPredictionPayload(lab, 'New Consultation')
-        )
+        .post<PredictionResponse>(`${this.apiUrl}/predict`, this.buildPredictionPayload(lab))
         .subscribe({
           next: (res) => {
             this._estimates.update((map) => ({ ...map, [lab.id]: res.predicted_wait_minutes }));
@@ -175,10 +160,7 @@ export class QueueStateService {
     this._apiError.set(null);
 
     return this.http
-      .post<PredictionResponse>(
-        `${this.apiUrl}/predict`,
-        this.buildPredictionPayload(lab, visitType)
-      )
+      .post<PredictionResponse>(`${this.apiUrl}/predict`, this.buildPredictionPayload(lab))
       .pipe(
         tap((res) => {
           const now = new Date();
@@ -219,15 +201,26 @@ export class QueueStateService {
       );
   }
 
+  private formatTurnTime(minutes: number): string {
+    const turn = new Date(Date.now() + Math.max(0, minutes) * 60_000);
+    return turn.toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  }
+
   advanceQueueStep(): void {
     this._activeTicket.update((t) => {
       if (!t || t.patients_ahead <= 0) return t;
       const newAhead = t.patients_ahead - 1;
-      const ratio = t.patients_ahead > 0 ? newAhead / t.patients_ahead : 0;
+      const ratio = newAhead / t.patients_ahead;
+      const newWait = Math.round(t.predicted_wait_minutes * ratio * 10) / 10;
       return {
         ...t,
         patients_ahead: newAhead,
-        predicted_wait_minutes: Math.round(t.predicted_wait_minutes * ratio * 10) / 10,
+        predicted_wait_minutes: newWait,
+        estimated_turn_time: this.formatTurnTime(newWait),
         lastUpdated: new Date(),
       };
     });

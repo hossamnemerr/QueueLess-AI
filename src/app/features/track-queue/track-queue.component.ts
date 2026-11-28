@@ -1,8 +1,7 @@
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
-import { interval, map } from 'rxjs';
+import { interval } from 'rxjs';
 import { QueueStateService } from '../../core/services/queue.service';
 import { ButtonComponent } from '../../shared/components/button.component';
 import { QueueSlotHighlightDirective } from '../../shared/directives/queue-slot-highlight.directive';
@@ -20,7 +19,7 @@ import { WaitRangePipe } from '../../shared/pipes/wait-range.pipe';
             <h1>Your queue, at a glance.</h1>
             <p class="sub">{{ ticket.laboratory.name }} · Joined {{ ticket.joinedAt | date:'mediumDate' }}, at {{ ticket.joinedAt | date:'shortTime' }}</p>
           </div>
-          <span class="updated">Last Updated · {{ ticket.lastUpdated | date:'shortTime' }} (Cycle #{{ tick() }})</span>
+          <span class="updated">Last Updated · {{ ticket.lastUpdated | date:'mediumTime' }}</span>
         </div>
 
         <!-- Dark Navy Hero Banner -->
@@ -44,12 +43,12 @@ import { WaitRangePipe } from '../../shared/pipes/wait-range.pipe';
             <div class="sub-box">
               <small>AI estimated waiting time</small>
               <strong>{{ ticket.predicted_wait_minutes | waitRange }}</strong>
-              <span>Expected turn: {{ ticket.estimated_turn_time }}</span>
+              <span>Expected turn: {{ ticket.patients_ahead === 0 ? 'Now' : ticket.estimated_turn_time }}</span>
             </div>
             <div class="sub-box">
               <small>Currently being served</small>
               <strong>{{ ticket.laboratory.nowServingNumber }}</strong>
-              <span>1 employee · 1 patient in service</span>
+              <span>{{ ticket.laboratory.activeDoctors }} employee{{ ticket.laboratory.activeDoctors === 1 ? '' : 's' }} · 1 patient in service</span>
             </div>
           </div>
         </div>
@@ -84,7 +83,7 @@ import { WaitRangePipe } from '../../shared/pipes/wait-range.pipe';
               <strong>{{ ticket.laboratory.nowServingNumber }}</strong>
               <small>Being served</small>
             </div>
-            @for (slot of queueSlots(); track slot.label) {
+            @for (slot of queueSlots(); track $index) {
               <div class="slot" [appSlotHighlight]="slot.isYou ? 'you' : 'waiting'">
                 <strong>{{ slot.label }}</strong>
                 <small>{{ slot.isYou ? 'You · Waiting' : 'Waiting' }}</small>
@@ -194,8 +193,6 @@ export class TrackQueueComponent {
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
 
-  readonly tick = toSignal(interval(15000).pipe(map((n) => n + 1)), { initialValue: 0 });
-
   readonly advancedPlaces = computed(() => {
     const t = this.queueService.activeTicket();
     if (!t) return 0;
@@ -204,19 +201,21 @@ export class TrackQueueComponent {
 
   readonly progressPercent = computed(() => {
     const t = this.queueService.activeTicket();
-    if (!t) return 25;
-    return Math.min(95, Math.max(30, 100 - t.patients_ahead * 8));
+    if (!t) return 0;
+    if (t.initialWaitingCount <= 0) return 100;
+    const advanced = Math.max(0, t.initialWaitingCount - t.patients_ahead);
+    return Math.min(100, Math.round((advanced / t.initialWaitingCount) * 100));
   });
 
   readonly queueSlots = computed(() => {
     const t = this.queueService.activeTicket();
     if (!t) return [];
-    const total = Math.min(t.patients_ahead + 1, 6);
+    const total = t.patients_ahead + 1;
     const items = [];
     for (let i = 0; i < total; i++) {
       const isYou = i === total - 1;
       items.push({
-        label: isYou ? t.ticketNumber : `${t.laboratory.prefix}-0${25 + i}`,
+        label: isYou ? t.ticketNumber : '—',
         isYou,
       });
     }
