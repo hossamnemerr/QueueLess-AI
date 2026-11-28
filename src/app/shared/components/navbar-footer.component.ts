@@ -31,9 +31,9 @@ import { ButtonComponent } from './button.component';
       <div class="status-strip">
         <div class="container strip-inner">
           @if (queueService.mlConnected()) {
-            <span><strong>LIVE ML CONNECTED</strong> · ElasticNet waiting time model active on port 8000.</span>
+            <span><strong>LIVE ML CONNECTED</strong> · ElasticNet waiting time model active.</span>
           } @else {
-            <span><strong>ML READY MODE</strong> · Connect FastAPI on port 8000 for real-time clinic queue predictions.</span>
+            <span><strong>ML API OFFLINE</strong> · Using local wait-time estimates.</span>
           }
         </div>
       </div>
