@@ -5,13 +5,12 @@ import { Pipe, PipeTransform } from '@angular/core';
   standalone: true,
 })
 export class WaitRangePipe implements PipeTransform {
-  transform(minutes: number, showExact: boolean = false): string {
+  /**
+   * Shows the model's actual prediction (rounded to the nearest minute) instead of an
+   * artificial ± range. The optional flag just marks the value as an ML estimate.
+   */
+  transform(minutes: number, showModelLabel: boolean = false): string {
     const rounded = Math.max(0, Math.round(minutes));
-    const low = Math.max(0, rounded - 4);
-    const high = rounded + 5;
-    if (showExact) {
-      return `${low}–${high} min (~${rounded}m ML)`;
-    }
-    return `${low}–${high} min`;
+    return showModelLabel ? `${rounded} min (ML)` : `${rounded} min`;
   }
 }

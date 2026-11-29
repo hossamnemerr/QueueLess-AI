@@ -25,29 +25,29 @@ import { WaitRangePipe } from '../../shared/pipes/wait-range.pipe';
         <!-- Dark Navy Hero Banner -->
         <div class="navy-banner">
           <div class="banner-head">
-            <h2>{{ isYourTurn() ? "It's your turn — please head to the counter." : 'Your turn is getting closer.' }}</h2>
-            <span class="badge-open">{{ isYourTurn() ? 'Your turn' : 'Waiting · ' + ticket.patients_ahead + ' waiting ahead' }}</span>
+            <h2>{{ isYourTurn() ? "It's your turn — please head to the counter." : isNext() ? "You're next — please stay close to the counter." : 'Your turn is getting closer.' }}</h2>
+            <span class="badge-open">{{ isYourTurn() ? 'Your turn' : isNext() ? "You're next" : 'Waiting · ' + ticket.patients_ahead + ' waiting ahead' }}</span>
           </div>
 
           <div class="four-cards">
             <div class="sub-box">
               <small>Your queue number</small>
               <strong>{{ ticket.ticketNumber }}</strong>
-              <span>Position {{ ticket.patients_ahead + 1 }} in the waiting queue</span>
+              <span>{{ isYourTurn() ? 'Now being served' : 'Position ' + (ticket.patients_ahead + 1) + ' in the waiting queue' }}</span>
             </div>
             <div class="sub-box">
               <small>Current waiting queue</small>
-              <strong>{{ ticket.patients_ahead + 1 }}</strong>
-              <span>Includes you · excludes in service</span>
+              <strong>{{ isYourTurn() ? 0 : ticket.patients_ahead + 1 }}</strong>
+              <span>{{ isYourTurn() ? 'You are in service' : 'Includes you · excludes in service' }}</span>
             </div>
             <div class="sub-box">
               <small>AI estimated waiting time</small>
               <strong>{{ ticket.predicted_wait_minutes | waitRange }}</strong>
-              <span>Expected turn: {{ ticket.patients_ahead === 0 ? 'Now' : ticket.estimated_turn_time }}</span>
+              <span>Expected turn: {{ isYourTurn() ? 'Now' : ticket.estimated_turn_time }}</span>
             </div>
             <div class="sub-box">
               <small>Currently being served</small>
-              <strong>{{ ticket.laboratory.nowServingNumber }}</strong>
+              <strong>{{ servingNumber() }}</strong>
               <span>{{ ticket.laboratory.activeDoctors }} employee{{ ticket.laboratory.activeDoctors === 1 ? '' : 's' }} · 1 patient in service</span>
             </div>
           </div>
@@ -66,7 +66,7 @@ import { WaitRangePipe } from '../../shared/pipes/wait-range.pipe';
 
           <div class="four-steps">
             <div><strong>1. Joined</strong><span>{{ ticket.joinedAt | date:'shortTime' }} · {{ ticket.ticketNumber }} assigned</span></div>
-            <div [class.active-step]="!isYourTurn()"><strong>2. Waiting</strong><span>{{ isYourTurn() ? 'Done waiting' : 'You are here · ' + ticket.patients_ahead + ' waiting ahead' }}</span></div>
+            <div [class.active-step]="!isYourTurn()"><strong>2. Waiting</strong><span>{{ isYourTurn() ? 'Done waiting' : isNext() ? 'You are next · 0 waiting ahead' : 'You are here · ' + ticket.patients_ahead + ' waiting ahead' }}</span></div>
             <div [class.active-step]="isYourTurn()"><strong>3. Your turn</strong><span>{{ isYourTurn() ? 'You are here · show your number' : 'Show your number when called' }}</span></div>
             <div><strong>4. Completed</strong><span>After your laboratory visit</span></div>
           </div>
@@ -80,13 +80,13 @@ import { WaitRangePipe } from '../../shared/pipes/wait-range.pipe';
           </div>
           <div class="line-slots">
             <div class="slot" appSlotHighlight="serving">
-              <strong>{{ ticket.laboratory.nowServingNumber }}</strong>
-              <small>Being served</small>
+              <strong>{{ servingNumber() }}</strong>
+              <small>{{ isYourTurn() ? 'You · Being served' : 'Being served' }}</small>
             </div>
             @for (slot of queueSlots(); track $index) {
               <div class="slot" [appSlotHighlight]="slot.isYou ? 'you' : 'waiting'">
                 <strong>{{ slot.label }}</strong>
-                <small>{{ slot.isYou ? 'You · Waiting' : 'Waiting' }}</small>
+                <small>{{ slot.isYou ? (isNext() ? 'You · Next' : 'You · Waiting') : 'Waiting ahead' }}</small>
               </div>
             }
           </div>
@@ -193,7 +193,20 @@ export class TrackQueueComponent {
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
 
-  readonly isYourTurn = computed(() => this.queueService.activeTicket()?.patients_ahead === 0);
+  readonly isYourTurn = computed(() => {
+    const t = this.queueService.activeTicket();
+    return t ? this.queueService.isTicketYourTurn(t) : false;
+  });
+
+  readonly isNext = computed(() => {
+    const t = this.queueService.activeTicket();
+    return !!t && !this.isYourTurn() && t.patients_ahead <= 0;
+  });
+
+  readonly servingNumber = computed(() => {
+    const t = this.queueService.activeTicket();
+    return t ? this.queueService.servingNumber(t) : '';
+  });
 
   readonly advancedPlaces = computed(() => {
     const t = this.queueService.activeTicket();
@@ -204,28 +217,25 @@ export class TrackQueueComponent {
   readonly progressPercent = computed(() => {
     const t = this.queueService.activeTicket();
     if (!t) return 0;
-    if (t.initialWaitingCount <= 0) return 100;
-    const advanced = Math.max(0, t.initialWaitingCount - t.patients_ahead);
-    return Math.min(100, Math.round((advanced / t.initialWaitingCount) * 100));
+    const total = Math.max(0, t.initialPredictedWaitMinutes ?? t.predicted_wait_minutes);
+    if (total <= 0) return 100;
+    const remaining = Math.max(0, t.predicted_wait_minutes);
+    return Math.min(100, Math.max(0, Math.round(((total - remaining) / total) * 100)));
   });
 
   readonly queueSlots = computed(() => {
     const t = this.queueService.activeTicket();
     if (!t) return [];
-    const total = t.patients_ahead + 1;
-    const items = [];
-    for (let i = 0; i < total; i++) {
-      const isYou = i === total - 1;
-      items.push({
-        label: isYou ? t.ticketNumber : '—',
-        isYou,
-      });
-    }
-    return items;
+    const numbers = this.queueService.queueNumbers(t);
+    return numbers.map((label, index) => ({
+      label,
+      isYou: index === numbers.length - 1,
+    }));
   });
 
   constructor() {
-    const sub = interval(15000).subscribe(() => this.queueService.advanceQueueStep());
+    this.queueService.refreshQueueProgress();
+    const sub = interval(15000).subscribe(() => this.queueService.refreshQueueProgress());
     this.destroyRef.onDestroy(() => sub.unsubscribe());
   }
 

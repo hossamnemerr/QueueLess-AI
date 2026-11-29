@@ -4,6 +4,7 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  computed,
   inject,
   signal,
   viewChild,
@@ -275,7 +276,8 @@ export class LabDetailsComponent implements AfterViewInit, HasUnsavedForm {
   private readonly destroyRef = inject(DestroyRef);
 
   readonly nameField = viewChild<ElementRef<HTMLInputElement>>('nameField');
-  readonly lab = signal<Laboratory | undefined>(undefined);
+  readonly labId = signal('');
+  readonly lab = computed(() => this.queueService.getLabById(this.labId()));
   readonly liveEstimate = signal<PredictionResponse | null>(null);
   private submitted = false;
 
@@ -289,8 +291,9 @@ export class LabDetailsComponent implements AfterViewInit, HasUnsavedForm {
 
   constructor() {
     const sub = this.route.paramMap.subscribe((params) => {
-      const found = this.queueService.getLabById(params.get('id') ?? '');
-      this.lab.set(found);
+      const id = params.get('id') ?? '';
+      this.labId.set(id);
+      const found = this.queueService.getLabById(id);
       this.liveEstimate.set(null);
       if (found) {
         this.refreshEstimate(found);

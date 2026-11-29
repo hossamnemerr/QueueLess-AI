@@ -44,14 +44,14 @@ import { WaitRangePipe } from '../../shared/pipes/wait-range.pipe';
                 <div class="big-code">{{ ticket.ticketNumber }}</div>
                 <div>{{ ticket.laboratory.name }}</div>
               </div>
-              <span class="badge-open">Waiting</span>
+              <span class="badge-open">In queue</span>
             </div>
 
             <div class="ticket-body">
               <div class="row"><span>Patient</span><strong>{{ ticket.patientName }} ({{ ticket.visitType }})</strong></div>
               <div class="row"><span>Joined</span><strong>{{ ticket.joinedAt | date:'mediumDate' }} · {{ ticket.joinedAt | date:'shortTime' }}</strong></div>
               <div class="row"><span>Laboratory</span><strong>{{ ticket.laboratory.area }} · {{ ticket.laboratory.address }}</strong></div>
-              <div class="row"><span>Now serving</span><strong>{{ ticket.laboratory.nowServingNumber }} · Not included in waiting count</strong></div>
+              <div class="row"><span>Now serving</span><strong>{{ queueService.servingNumber(ticket) }} · Not included in waiting count</strong></div>
 
               <div class="explain-note">
                 <strong>AI Estimate Explanation:</strong>

@@ -136,7 +136,7 @@ The local fallback is `waiting × average service time + 2.5 min`, using each la
 | `/laboratories` | Search, area filter and sorting |
 | `/laboratories/:id` | Laboratory details + join queue form (guarded by `canDeactivate`) |
 | `/joined` | Queue ticket confirmation |
-| `/tracker` | Live queue tracking (updates every 15 s) |
+| `/tracker` | Live queue tracking (recomputes from real elapsed time every 15 s) |
 
 ## Project structure
 
@@ -166,7 +166,7 @@ src/
     ├── shared/
     │   ├── components/              # button, lab card, navbar + footer
     │   ├── directives/              # queue slot highlight
-    │   └── pipes/                   # waitRange (e.g. "35–45 min")
+    │   └── pipes/                   # waitRange (exact ML minutes, e.g. "35 min")
     └── features/
         ├── home/
         ├── laboratories/
@@ -190,7 +190,8 @@ Output goes to `dist/queueless-ui/browser`.
 - Lab cards and the "Shortest wait" sort use the model's estimate once the API responds; the local formula is only an offline fallback.
 - The app pings `GET /` on load to show the live ML status.
 - On Firebase Hosting, `127.0.0.1` points to the visitor's machine; the production build uses `environment.prod.ts` to call the public Vercel API.
-- The tracker advances the queue locally every 15 seconds to simulate patients being served and recalculates the expected turn time; at 0 patients ahead it shows "It's your turn".
-- The queue line shows generic "Waiting" slots instead of invented ticket numbers.
+- The tracker recomputes the position from **real elapsed time** and the initial ML wait every 15 seconds. The wait counts down in real time and the ETA stays anchored to the predicted turn time; it no longer removes one patient every 15 seconds. At zero patients ahead it shows "You're next", then "It's your turn" when the wait reaches zero.
+- The queue line shows **real sequential ticket numbers** for every waiting position (derived from your ticket number and current position), not generic "Waiting" placeholders. The patient at the counter is shown separately.
+- The waiting time is the model's actual predicted minutes (rounded), not an artificial ± range.
 - This is a demonstration concept, not a medical service.
 # QueueLess-AI

@@ -32,4 +32,6 @@ export interface ActiveQueueTicket extends PredictionResponse {
   joinedAt: Date;
   lastUpdated: Date;
   initialWaitingCount: number;
+  /** ML estimate at join time, kept so the remaining wait can count down in real time. */
+  initialPredictedWaitMinutes: number;
 }

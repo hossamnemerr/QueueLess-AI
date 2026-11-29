@@ -16,12 +16,20 @@ const TICKET_STORAGE_KEY = 'queueless_active_ticket';
 // and the base matches the intercept of wait_time vs. patients ahead in that data.
 const FALLBACK_BASE_MIN = 2.5;
 
-/** "N-031" -> "N-032" (keeps the prefix and the zero padding). */
-function nextTicketNumber(ticket: string): string {
+// Must match PEAK_HOURS in AI/ai.py so the refreshed explanation uses the same wording.
+const PEAK_HOURS = new Set([11, 12, 13, 14, 17, 18, 19, 20]);
+
+/** "N-031" + 1 -> "N-032"; "N-031" - 1 -> "N-030" (keeps prefix and zero padding). */
+function shiftTicketNumber(ticket: string, delta: number): string {
   const match = /^(.*?)(\d+)$/.exec(ticket);
   if (!match) return ticket;
   const [, prefix, digits] = match;
-  return `${prefix}${String(Number(digits) + 1).padStart(digits.length, '0')}`;
+  const next = Math.max(0, Number(digits) + delta);
+  return `${prefix}${String(next).padStart(digits.length, '0')}`;
+}
+
+function nextTicketNumber(ticket: string): string {
+  return shiftTicketNumber(ticket, 1);
 }
 
 const INITIAL_LABS: Laboratory[] = [
@@ -113,6 +121,8 @@ export class QueueStateService {
 
   constructor() {
     this.restoreFromStorage();
+    // Catch up immediately after a refresh instead of waiting for the first tracker tick.
+    this.refreshQueueProgress();
   }
 
   getLabById(id: string): Laboratory | undefined {
@@ -219,6 +229,7 @@ export class QueueStateService {
           joinedAt: now,
           lastUpdated: now,
           initialWaitingCount: lab.waitingCount,
+          initialPredictedWaitMinutes: res.predicted_wait_minutes,
         });
         this.occupySpot(lab.id);
         this._mlConnected.set(true);
@@ -268,21 +279,97 @@ export class QueueStateService {
     });
   }
 
-  advanceQueueStep(): void {
-    this._activeTicket.update((t) => {
-      if (!t || t.patients_ahead <= 0) return t;
-      const newAhead = t.patients_ahead - 1;
-      const ratio = newAhead / t.patients_ahead;
-      const newWait = Math.round(t.predicted_wait_minutes * ratio * 10) / 10;
-      return {
-        ...t,
-        patients_ahead: newAhead,
-        predicted_wait_minutes: newWait,
-        estimated_turn_time: this.formatTurnTime(newWait),
-        lastUpdated: new Date(),
-      };
+  /** True once the user's wait has reached zero and they are being served. */
+  isTicketYourTurn(ticket: ActiveQueueTicket): boolean {
+    return ticket.patients_ahead <= 0 && ticket.predicted_wait_minutes <= 0.1;
+  }
+
+  /** The ticket currently at the counter. */
+  servingNumber(ticket: ActiveQueueTicket): string {
+    if (this.isTicketYourTurn(ticket)) return ticket.ticketNumber;
+    return shiftTicketNumber(ticket.ticketNumber, -(ticket.patients_ahead + 1));
+  }
+
+  /** Real sequential ticket numbers for the waiting line, ending with the user's ticket. */
+  queueNumbers(ticket: ActiveQueueTicket): string[] {
+    if (this.isTicketYourTurn(ticket)) return [];
+    const total = Math.max(1, ticket.patients_ahead + 1);
+    return Array.from({ length: total }, (_, index) =>
+      shiftTicketNumber(ticket.ticketNumber, index - (total - 1))
+    );
+  }
+
+  /**
+   * Recomputes the ticket from real elapsed time. The initial ML wait is treated as the
+   * total wait, so the queue position and the countdown both advance with the clock instead
+   * of losing one patient every 15 seconds.
+   */
+  refreshQueueProgress(): void {
+    const current = this._activeTicket();
+    if (!current) return;
+
+    const initialAhead = Math.max(0, current.initialWaitingCount);
+    const totalWait = Math.max(
+      0,
+      Number.isFinite(current.initialPredictedWaitMinutes)
+        ? current.initialPredictedWaitMinutes
+        : current.predicted_wait_minutes
+    );
+    const elapsedMinutes = Math.max(0, (Date.now() - current.joinedAt.getTime()) / 60_000);
+    const remainingWait = Math.max(0, totalWait - elapsedMinutes);
+    // The wait covers the patient already in service plus everyone waiting ahead, so split
+    // it over (ahead + 1) service slots. This leaves a real "You're next" phase at the end.
+    const perPatientMinutes = totalWait / (initialAhead + 1);
+
+    const servedCount =
+      initialAhead > 0 && perPatientMinutes > 0
+        ? Math.min(initialAhead, Math.floor(elapsedMinutes / perPatientMinutes))
+        : 0;
+    let patientsAhead = Math.max(0, initialAhead - servedCount);
+    if (remainingWait <= 0.1) patientsAhead = 0;
+
+    const waitMinutes = Math.round(remainingWait * 10) / 10;
+    const servingNumber = this.servingNumber({
+      ...current,
+      patients_ahead: patientsAhead,
+      predicted_wait_minutes: waitMinutes,
     });
+    const updated: ActiveQueueTicket = {
+      ...current,
+      patients_ahead: patientsAhead,
+      predicted_wait_minutes: waitMinutes,
+      estimated_turn_time: this.formatTurnTime(waitMinutes),
+      explanation: this.buildExplanation(current, patientsAhead, waitMinutes),
+      lastUpdated: new Date(),
+      laboratory: {
+        ...current.laboratory,
+        nowServingNumber: servingNumber,
+      },
+    };
+
+    this._activeTicket.set(updated);
+    // Keep the laboratory snapshot in sync when the user visits the lab page again.
+    this._labs.update((list) =>
+      list.map((lab) =>
+        lab.id === updated.laboratory.id ? { ...lab, nowServingNumber: servingNumber } : lab
+      )
+    );
     this.persistTicket();
+  }
+
+  private buildExplanation(
+    ticket: ActiveQueueTicket,
+    patientsAhead: number,
+    waitMinutes: number
+  ): string {
+    const periodLabel = PEAK_HOURS.has(ticket.joinedAt.getHours())
+      ? 'peak hours'
+      : 'regular hours';
+    return (
+      `Estimated wait is ~${Math.round(waitMinutes)} mins at ${ticket.laboratory.name} ` +
+      `with queue position #${patientsAhead + 1} (${patientsAhead} patient(s) ahead) ` +
+      `during ${periodLabel}.`
+    );
   }
 
   leaveQueue(): void {
@@ -323,6 +410,10 @@ export class QueueStateService {
         ...ticket,
         joinedAt: new Date(ticket.joinedAt),
         lastUpdated: new Date(ticket.lastUpdated),
+        // Older saved tickets predate this field; fall back to their current estimate.
+        initialPredictedWaitMinutes: Number.isFinite(ticket.initialPredictedWaitMinutes)
+          ? ticket.initialPredictedWaitMinutes
+          : ticket.predicted_wait_minutes,
       });
       // The lab list resets on refresh, so re-apply the spot this ticket occupies.
       this.occupySpot(ticket.laboratory.id);
