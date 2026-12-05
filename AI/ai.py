@@ -10,15 +10,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import ElasticNet
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.metrics import mean_absolute_error, mean_squared_error
 from sklearn.model_selection import GridSearchCV
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeRegressor
 
-# ==============================================================================
+
 # 1. FILE PATHS & CONSTANTS
-# ==============================================================================
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 TRAIN_DATA_PATH = os.path.join(BASE_DIR, "QueueLess_AI_Train_Set.csv")
@@ -37,13 +36,8 @@ PEAK_HOURS = [11, 12, 13, 14, 17, 18, 19, 20]
 cached_model = None
 
 
-# ==============================================================================
 # 2. LOAD & CLEAN DATASETS
-# ==============================================================================
 def load_and_clean_datasets():
-    # The fixed train/test split is shipped as CSV files so every run (and every teammate)
-    # evaluates on exactly the same rows. Raw -> preprocessed -> split files are kept in this
-    # folder as the data's history; the model only reads the two split files.
     if not (os.path.exists(TRAIN_DATA_PATH) and os.path.exists(TEST_DATA_PATH)):
         raise FileNotFoundError("QueueLess_AI_Train_Set.csv / QueueLess_AI_Test_Set.csv not found in the AI folder.")
 
@@ -59,9 +53,7 @@ def load_and_clean_datasets():
     return train_dataset, test_dataset
 
 
-# ==============================================================================
 # 3. FEATURE ENGINEERING (NO DATA LEAKAGE)
-# ==============================================================================
 def build_features(input_dataframe: pd.DataFrame) -> pd.DataFrame:
     features_df = input_dataframe.copy()
 
@@ -76,9 +68,7 @@ def build_features(input_dataframe: pd.DataFrame) -> pd.DataFrame:
     return features_df[ordered_columns]
 
 
-# ==============================================================================
-# 4. TRAIN & COMPARE THE 3 ALGORITHMS (ELASTIC NET = BASELINE & FINAL MODEL)
-# ==============================================================================
+# 4. TRAIN & COMPARE THE 3 ALGORITHMS (BASELINE & FINAL MODEL)
 def train_and_compare_models():
     train_dataset, test_dataset = load_and_clean_datasets()
 
@@ -136,11 +126,10 @@ def train_and_compare_models():
         cv_mae = -grid_search.best_score_
         test_mae = mean_absolute_error(test_target, test_predictions)
         test_rmse = np.sqrt(mean_squared_error(test_target, test_predictions))
-        test_r2 = r2_score(test_target, test_predictions)
 
         print(
             f"{algorithm_name:32s} | CV MAE: {cv_mae:.2f}m | "
-            f"Test MAE: {test_mae:.2f}m | RMSE: {test_rmse:.2f}m | R2: {test_r2:.4f}"
+            f"Test MAE: {test_mae:.2f}m | RMSE: {test_rmse:.2f}m"
         )
 
         if algorithm_name == "Elastic Net (Baseline & Final)":
@@ -160,9 +149,7 @@ def get_model():
     return cached_model
 
 
-# ==============================================================================
 # 5. REAL-TIME PREDICTION + INPUT VALIDATION + UI EXPLANATION
-# ==============================================================================
 def predict_wait_time(
     lab_id: str,
     queue_length: int,
@@ -211,9 +198,7 @@ def predict_wait_time(
     }
 
 
-# ==============================================================================
 # 6. FASTAPI SERVER FOR FRONTEND CONNECTION
-# ==============================================================================
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     get_model()  # load (or train once) at startup so the first request is fast and errors show early
