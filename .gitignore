@@ -62,3 +62,25 @@ Backend/obj/
 # Python
 __pycache__/
 *.pyc
+
+# .NET & Visual Studio
+Backend/bin/
+Backend/obj/
+.vs/
+*.db-shm
+*.db-wal
+
+# Python
+__pycache__/
+*.pyc
+
+# .NET & Visual Studio
+Backend/bin/
+Backend/obj/
+.vs/
+*.db-shm
+*.db-wal
+
+# Python
+__pycache__/
+*.pyc
