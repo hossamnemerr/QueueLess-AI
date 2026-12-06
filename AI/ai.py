@@ -1,7 +1,6 @@
-import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
-from typing import Optional
+import os
 import joblib
 import numpy as np
 import pandas as pd
@@ -11,75 +10,88 @@ from pydantic import BaseModel
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import ElasticNet
 from sklearn.metrics import mean_absolute_error, mean_squared_error
-from sklearn.model_selection import GridSearchCV
+from sklearn.model_selection import GridSearchCV, TimeSeriesSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeRegressor
 
 
-# 1. FILE PATHS & CONSTANTS
+# ==============================================================================
+# 1. PATHS & DOMAIN CONSTANTS
+# ==============================================================================
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-
 TRAIN_DATA_PATH = os.path.join(BASE_DIR, "QueueLess_AI_Train_Set.csv")
 TEST_DATA_PATH = os.path.join(BASE_DIR, "QueueLess_AI_Test_Set.csv")
-SAVED_MODEL_PATH = os.path.join(BASE_DIR, "queueless_wait_time_model.pkl")
+MODEL_PATH = os.path.join(BASE_DIR, "queueless_wait_time_model.pkl")
 
 LAB_FEATURE_COLUMNS = ["lab_LAB_01", "lab_LAB_02", "lab_LAB_03", "lab_LAB_04"]
-LAB_DISPLAY_NAMES = {
+PEAK_HOURS = [11, 12, 13, 14, 17, 18, 19, 20]
+
+LAB_NAMES = {
     "LAB_01": "Clearview Clinical Lab",
     "LAB_02": "Harbor Medical Lab",
     "LAB_03": "Northstar Diagnostics",
     "LAB_04": "Evergreen Pathology",
 }
-PEAK_HOURS = [11, 12, 13, 14, 17, 18, 19, 20]
 
-cached_model = None
+_cached_model = None
 
 
-# 2. LOAD & CLEAN DATASETS
+# ==============================================================================
+# 2. DATA LOADING & LEAK-FREE FEATURE ENGINEERING
+# ==============================================================================
 def load_and_clean_datasets():
     if not (os.path.exists(TRAIN_DATA_PATH) and os.path.exists(TEST_DATA_PATH)):
-        raise FileNotFoundError("QueueLess_AI_Train_Set.csv / QueueLess_AI_Test_Set.csv not found in the AI folder.")
+        raise FileNotFoundError(
+            "Dataset files not found. Ensure QueueLess_AI_Train_Set.csv and "
+            "QueueLess_AI_Test_Set.csv are in the AI/ directory."
+        )
 
-    train_dataset = pd.read_csv(TRAIN_DATA_PATH)
-    test_dataset = pd.read_csv(TEST_DATA_PATH)
+    train_df = pd.read_csv(TRAIN_DATA_PATH).dropna()
+    train_df = train_df[train_df["wait_time"] >= 0]
 
-    train_dataset = train_dataset.dropna()
-    train_dataset = train_dataset[train_dataset["wait_time"] >= 0]
+    test_df = pd.read_csv(TEST_DATA_PATH).dropna()
+    test_df = test_df[test_df["wait_time"] >= 0]
 
-    test_dataset = test_dataset.dropna()
-    test_dataset = test_dataset[test_dataset["wait_time"] >= 0]
-
-    return train_dataset, test_dataset
-
-
-# 3. FEATURE ENGINEERING (NO DATA LEAKAGE)
-def build_features(input_dataframe: pd.DataFrame) -> pd.DataFrame:
-    features_df = input_dataframe.copy()
-
-    for lab_column in LAB_FEATURE_COLUMNS:
-        if lab_column not in features_df.columns:
-            features_df[lab_column] = 0
-
-    features_df["is_peak_hour"] = features_df["arrival_hour"].isin(PEAK_HOURS).astype(int)
-    features_df["peak_queue_load"] = features_df["queue_length"] * features_df["is_peak_hour"]
-
-    ordered_columns = ["queue_length", "arrival_hour", "is_peak_hour", "peak_queue_load"] + LAB_FEATURE_COLUMNS
-    return features_df[ordered_columns]
+    return train_df, test_df
 
 
-# 4. TRAIN & COMPARE THE 3 ALGORITHMS (BASELINE & FINAL MODEL)
+def build_features(input_df: pd.DataFrame) -> pd.DataFrame:
+    df = input_df.copy()
+
+    for col in LAB_FEATURE_COLUMNS:
+        if col not in df.columns:
+            df[col] = 0
+
+    df["is_peak_hour"] = df["arrival_hour"].isin(PEAK_HOURS).astype(int)
+    df["peak_queue_load"] = df["queue_length"] * df["is_peak_hour"]
+
+    ordered_columns = [
+        "queue_length",
+        "arrival_hour",
+        "is_peak_hour",
+        "peak_queue_load",
+    ] + LAB_FEATURE_COLUMNS
+
+    return df[ordered_columns]
+
+
+# ==============================================================================
+# 3. MODEL TRAINING, TIMESERIES CV TUNING & BENCHMARKING
+# ==============================================================================
 def train_and_compare_models():
-    train_dataset, test_dataset = load_and_clean_datasets()
+    train_df, test_df = load_and_clean_datasets()
 
-    train_features = build_features(train_dataset.drop(columns=["wait_time"]))
-    train_target = train_dataset["wait_time"]
+    X_train = build_features(train_df.drop(columns=["wait_time"]))
+    y_train = train_df["wait_time"]
 
-    test_features = build_features(test_dataset.drop(columns=["wait_time"]))
-    test_target = test_dataset["wait_time"]
+    X_test = build_features(test_df.drop(columns=["wait_time"]))
+    y_test = test_df["wait_time"]
 
-    algorithms_to_compare = {
-        "Elastic Net (Baseline & Final)": (
+    tscv = TimeSeriesSplit(n_splits=5)
+
+    models_config = {
+        "Elastic Net": (
             ElasticNet(max_iter=10000, random_state=42),
             {
                 "regressor__alpha": [0.01, 0.1, 1.0],
@@ -103,142 +115,166 @@ def train_and_compare_models():
         ),
     }
 
-    final_elastic_net_model = None
+    trained_models = {}
+    print("=" * 72)
+    print("QueueLess AI - Model Benchmark (5-Fold TimeSeriesSplit CV)")
+    print("=" * 72)
 
-    print(f"\nLoaded Train Set: {len(train_dataset)} rows | Test Set: {len(test_dataset)} rows")
-    print("--- 3-Algorithm Comparison ---")
-
-    for algorithm_name, (estimator, hyperparameter_grid) in algorithms_to_compare.items():
-        training_pipeline = Pipeline([
+    for model_name, (estimator, param_grid) in models_config.items():
+        pipeline = Pipeline([
             ("scaler", StandardScaler()),
             ("regressor", estimator),
         ])
 
         grid_search = GridSearchCV(
-            estimator=training_pipeline,
-            param_grid=hyperparameter_grid,
-            cv=5,
+            estimator=pipeline,
+            param_grid=param_grid,
+            cv=tscv,
             scoring="neg_mean_absolute_error",
         )
-        grid_search.fit(train_features, train_target)
+        grid_search.fit(X_train, y_train)
 
-        test_predictions = np.clip(grid_search.predict(test_features), 0, None)
+        best_estimator = grid_search.best_estimator_
+        trained_models[model_name] = best_estimator
+
+        test_preds = np.clip(best_estimator.predict(X_test), 0, None)
         cv_mae = -grid_search.best_score_
-        test_mae = mean_absolute_error(test_target, test_predictions)
-        test_rmse = np.sqrt(mean_squared_error(test_target, test_predictions))
+        test_mae = mean_absolute_error(y_test, test_preds)
+        test_rmse = np.sqrt(mean_squared_error(y_test, test_preds))
 
         print(
-            f"{algorithm_name:32s} | CV MAE: {cv_mae:.2f}m | "
-            f"Test MAE: {test_mae:.2f}m | RMSE: {test_rmse:.2f}m"
+            f"{model_name:15s} | TimeSeries CV MAE: {cv_mae:.2f}m | "
+            f"Test MAE: {test_mae:.2f}m | Test RMSE: {test_rmse:.2f}m"
         )
 
-        if algorithm_name == "Elastic Net (Baseline & Final)":
-            final_elastic_net_model = grid_search.best_estimator_
+    final_elastic_net_model = trained_models["Elastic Net"]
+    joblib.dump(final_elastic_net_model, MODEL_PATH)
+    print("-" * 72)
+    print(f"Saved production ElasticNet model to: {MODEL_PATH}")
 
-    joblib.dump(final_elastic_net_model, SAVED_MODEL_PATH)
-    print(f"\nSaved final model -> {SAVED_MODEL_PATH}")
+    global _cached_model
+    _cached_model = final_elastic_net_model
+    return final_elastic_net_model
 
 
 def get_model():
-    """Load the saved model once; train and save it first if the .pkl does not exist yet."""
-    global cached_model
-    if cached_model is None:
-        if not os.path.exists(SAVED_MODEL_PATH):
-            train_and_compare_models()
-        cached_model = joblib.load(SAVED_MODEL_PATH)
-    return cached_model
+    global _cached_model
+    if _cached_model is not None:
+        return _cached_model
+
+    if os.path.exists(MODEL_PATH):
+        _cached_model = joblib.load(MODEL_PATH)
+        return _cached_model
+
+    return train_and_compare_models()
 
 
-# 5. REAL-TIME PREDICTION + INPUT VALIDATION + UI EXPLANATION
-def predict_wait_time(
-    lab_id: str,
-    queue_length: int,
-    arrival_hour: Optional[int] = None,
-    current_time: Optional[datetime] = None,
-) -> dict:
-    normalized_lab_id = lab_id.strip().upper()
-    if normalized_lab_id not in LAB_DISPLAY_NAMES:
-        raise ValueError(f"lab_id must be one of {list(LAB_DISPLAY_NAMES.keys())}")
-    if queue_length < 1:
+# ==============================================================================
+# 4. INFERENCE & EXPLANATION CONTRACT
+# ==============================================================================
+def predict_wait_time(lab_id: str, queue_length: int, arrival_hour: int) -> dict:
+    normalized_lab = lab_id.strip().upper()
+    if normalized_lab not in LAB_NAMES:
+        raise ValueError(f"Unsupported laboratory ID: {lab_id}")
+
+    if int(queue_length) < 1:
         raise ValueError("queue_length must be at least 1 (includes the arriving patient).")
 
-    reference_time = current_time or datetime.now()
-    hour_of_day = reference_time.hour if arrival_hour is None else int(arrival_hour)
-    if hour_of_day < 0 or hour_of_day > 23:
-        raise ValueError("arrival_hour must be between 0 and 23.")
+    if not (0 <= int(arrival_hour) <= 23):
+        raise ValueError("arrival_hour must be an integer between 0 and 23.")
 
-    patient_record = pd.DataFrame([{
+    model = get_model()
+
+    raw_input = pd.DataFrame([{
         "queue_length": int(queue_length),
-        "arrival_hour": hour_of_day,
-        "lab_LAB_01": int(normalized_lab_id == "LAB_01"),
-        "lab_LAB_02": int(normalized_lab_id == "LAB_02"),
-        "lab_LAB_03": int(normalized_lab_id == "LAB_03"),
-        "lab_LAB_04": int(normalized_lab_id == "LAB_04"),
+        "arrival_hour": int(arrival_hour),
+        "lab_LAB_01": int(normalized_lab == "LAB_01"),
+        "lab_LAB_02": int(normalized_lab == "LAB_02"),
+        "lab_LAB_03": int(normalized_lab == "LAB_03"),
+        "lab_LAB_04": int(normalized_lab == "LAB_04"),
     }])
 
-    engineered_record = build_features(patient_record)
-    raw_prediction = float(get_model().predict(engineered_record)[0])
-    predicted_wait_minutes = round(max(0.0, raw_prediction), 1)
+    features = build_features(raw_input)
+    raw_prediction = float(model.predict(features)[0])
+    predicted_minutes = round(max(0.0, raw_prediction), 1)
 
     patients_ahead = max(0, int(queue_length) - 1)
-    estimated_turn_time = (reference_time + timedelta(minutes=predicted_wait_minutes)).strftime("%I:%M %p")
-    period_label = "peak hours" if hour_of_day in PEAK_HOURS else "regular hours"
+    is_peak = int(arrival_hour) in PEAK_HOURS
+    period_label = "peak hours" if is_peak else "regular hours"
+    lab_name = LAB_NAMES[normalized_lab]
+
+    estimated_turn = (datetime.now() + timedelta(minutes=predicted_minutes)).strftime("%I:%M %p")
+    explanation = (
+        f"Estimated wait is ~{round(predicted_minutes)} mins at {lab_name} "
+        f"with queue position #{patients_ahead + 1} ({patients_ahead} patient(s) ahead) "
+        f"during {period_label}."
+    )
 
     return {
-        "lab_id": normalized_lab_id,
-        "lab_name": LAB_DISPLAY_NAMES[normalized_lab_id],
+        "lab_id": normalized_lab,
+        "lab_name": lab_name,
         "queue_length": int(queue_length),
         "patients_ahead": patients_ahead,
-        "predicted_wait_minutes": predicted_wait_minutes,
-        "estimated_turn_time": estimated_turn_time,
-        "explanation": (
-            f"Estimated wait is ~{round(predicted_wait_minutes)} mins at {LAB_DISPLAY_NAMES[normalized_lab_id]} "
-            f"with queue position #{queue_length} ({patients_ahead} patient(s) ahead) during {period_label}."
-        ),
+        "arrival_hour": int(arrival_hour),
+        "is_peak_hour": is_peak,
+        "predicted_wait_minutes": predicted_minutes,
+        "estimated_turn_time": estimated_turn,
+        "explanation": explanation,
     }
 
 
-# 6. FASTAPI SERVER FOR FRONTEND CONNECTION
-@asynccontextmanager
-async def lifespan(_: FastAPI):
-    get_model()  # load (or train once) at startup so the first request is fast and errors show early
-    yield
-
-
-app = FastAPI(title="QueueLess AI API", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
-
-
+# ==============================================================================
+# 5. FASTAPI MICROSERVICE ENDPOINTS
+# ==============================================================================
 class QueuePredictionRequest(BaseModel):
     lab_id: str
     queue_length: int
-    arrival_hour: Optional[int] = None
+    arrival_hour: int
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    get_model()
+    yield
+
+
+app = FastAPI(
+    title="QueueLess AI - Wait Time Prediction Service",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/")
+def root():
+    return {"service": "QueueLess AI Prediction API", "status": "running", "model": "ElasticNet"}
+
+
+@app.get("/health")
 def health_check():
-    return {"status": "QueueLess AI API is running", "labs": LAB_DISPLAY_NAMES}
+    model_loaded = get_model() is not None
+    return {"status": "ok" if model_loaded else "degraded", "model": "ElasticNet"}
 
 
 @app.post("/predict")
-def predict_endpoint(request: QueuePredictionRequest):
+def predict_endpoint(payload: QueuePredictionRequest):
     try:
         return predict_wait_time(
-            lab_id=request.lab_id,
-            queue_length=request.queue_length,
-            arrival_hour=request.arrival_hour,
+            lab_id=payload.lab_id,
+            queue_length=payload.queue_length,
+            arrival_hour=payload.arrival_hour,
         )
-    except ValueError as validation_error:
-        raise HTTPException(status_code=400, detail=str(validation_error))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 if __name__ == "__main__":
     train_and_compare_models()
-
-    print("\nSample Prediction:")
-    print(predict_wait_time(lab_id="LAB_03", queue_length=4, arrival_hour=13))
-
-    try:
-        predict_wait_time(lab_id="LAB_01", queue_length=0, arrival_hour=10)
-    except ValueError as validation_error:
-        print("Validation Check Passed:", validation_error)
