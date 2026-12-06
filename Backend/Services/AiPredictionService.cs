@@ -6,8 +6,7 @@ namespace Backend.Services;
 public class AiPredictionService
 {
   private readonly HttpClient _http;
-  private static readonly int[] PeakHours = [11, 12, 13, 14, 17, 18, 19, 20];
-
+  private static readonly int[] PeakHours = [12, 13, 14, 15, 16, 17, 19];
   public AiPredictionService(HttpClient http)
   {
     _http = http;

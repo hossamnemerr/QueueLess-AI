@@ -22,7 +22,7 @@ LAB_DISPLAY_NAMES = {
     "LAB_03": "Northstar Diagnostics",
     "LAB_04": "Evergreen Pathology",
 }
-PEAK_HOURS = [11, 12, 13, 14, 17, 18, 19, 20]
+PEAK_HOURS = [12, 13, 14, 15, 16, 17, 19]
 LAB_FEATURE_COLUMNS = ["lab_LAB_01", "lab_LAB_02", "lab_LAB_03", "lab_LAB_04"]
 
 model = joblib.load(MODEL_PATH)

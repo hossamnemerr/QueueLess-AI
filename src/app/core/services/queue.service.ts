@@ -11,7 +11,7 @@ import { API_BASE_URL } from '../tokens/api.token';
 
 const TICKET_STORAGE_KEY = 'queueless_active_ticket';
 const FALLBACK_BASE_MIN = 2.5;
-const PEAK_HOURS = new Set([11, 12, 13, 14, 17, 18, 19, 20]);
+const PEAK_HOURS = new Set([12, 13, 14, 15, 16, 17, 19]);
 
 function shiftTicketNumber(ticket: string, delta: number): string {
   const match = /^(.*?)(\d+)$/.exec(ticket);

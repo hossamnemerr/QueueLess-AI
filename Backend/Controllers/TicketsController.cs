@@ -87,7 +87,7 @@ public class TicketsController : ControllerBase
     }
 
     string turnTime = DateTime.Now.AddMinutes(remainingWait).ToString("hh:mm tt");
-    string period = new[] { 11, 12, 13, 14, 17, 18, 19, 20 }.Contains(DateTime.Now.Hour)
+    string period = new[] { 12, 13, 14, 15, 16, 17, 19 }.Contains(DateTime.Now.Hour)
         ? "peak hours"
         : "regular hours";
 

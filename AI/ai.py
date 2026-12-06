@@ -25,7 +25,7 @@ TEST_DATA_PATH = os.path.join(BASE_DIR, "QueueLess_AI_Test_Set.csv")
 MODEL_PATH = os.path.join(BASE_DIR, "queueless_wait_time_model.pkl")
 
 LAB_FEATURE_COLUMNS = ["lab_LAB_01", "lab_LAB_02", "lab_LAB_03", "lab_LAB_04"]
-PEAK_HOURS = [11, 12, 13, 14, 17, 18, 19, 20]
+PEAK_HOURS = [12, 13, 14, 15, 16, 17, 19]
 
 LAB_NAMES = {
     "LAB_01": "Clearview Clinical Lab",
